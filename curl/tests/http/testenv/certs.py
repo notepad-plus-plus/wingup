@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 #***************************************************************************
 #                                  _   _ ____  _
 #  Project                     ___| | | |  _ \| |
@@ -30,8 +28,8 @@ import os
 import re
 import shutil
 import subprocess
-from datetime import timedelta, datetime, timezone
-from typing import List, Any, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, List, Optional, Union
 
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
@@ -40,9 +38,13 @@ from cryptography.hazmat.primitives._serialization import PublicFormat
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption, load_pem_private_key
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+    load_pem_private_key,
+)
 from cryptography.x509 import ExtendedKeyUsageOID, NameOID
-
 
 EC_SUPPORTED = {}
 EC_SUPPORTED.update([(curve.name.upper(), curve) for curve in [
@@ -51,6 +53,10 @@ EC_SUPPORTED.update([(curve.name.upper(), curve) for curve in [
     ec.SECP256R1,
     ec.SECP384R1,
 ]])
+
+
+class CertError(Exception):
+    """Error in certificate handling."""
 
 
 def _private_key(key_type):
@@ -85,7 +91,8 @@ class CertificateSpec:
                  valid_to: timedelta = timedelta(days=89),
                  client: bool = False,
                  check_valid: bool = True,
-                 sub_specs: Optional[List['CertificateSpec']] = None):
+                 sub_specs: Optional[List['CertificateSpec']] = None,
+                 domain_in_common_name_only: bool = False):
         self._name = name
         self.domains = domains
         self.client = client
@@ -96,12 +103,13 @@ class CertificateSpec:
         self.valid_to = valid_to
         self.sub_specs = sub_specs
         self.check_valid = check_valid
+        self.domain_in_common_name_only = domain_in_common_name_only
 
     @property
     def name(self) -> Optional[str]:
         if self._name:
             return self._name
-        elif self.domains:
+        if self.domains:
             return self.domains[0]
         return None
 
@@ -109,9 +117,9 @@ class CertificateSpec:
     def type(self) -> Optional[str]:
         if self.domains and len(self.domains):
             return "server"
-        elif self.client:
+        if self.client:
             return "client"
-        elif self.name:
+        if self.name:
             return "ca"
         return None
 
@@ -141,13 +149,16 @@ class Credentials:
         return self._cert.subject
 
     @property
+    def serial_number(self):
+        return self._cert.serial_number
+
+    @property
     def key_type(self):
         if isinstance(self._pkey, RSAPrivateKey):
             return f"rsa{self._pkey.key_size}"
-        elif isinstance(self._pkey, EllipticCurvePrivateKey):
+        if isinstance(self._pkey, EllipticCurvePrivateKey):
             return f"{self._pkey.curve.name}"
-        else:
-            raise Exception(f"unknown key type: {self._pkey}")
+        raise CertError(f"unknown key type: {self._pkey}")
 
     @property
     def private_key(self) -> Any:
@@ -203,12 +214,12 @@ class Credentials:
         return self._combined_file
 
     @property
-    def hashdir(self) -> Optional[str]:
+    def hashdir(self) -> str:
         return os.path.join(self._store.path, 'hashdir')
 
     def get_first(self, name) -> Optional['Credentials']:
         creds = self._store.get_credentials_for_name(name) if self._store else []
-        return creds[0] if len(creds) else None
+        return creds[0] if creds else None
 
     def get_credentials_for_name(self, name) -> List['Credentials']:
         return self._store.get_credentials_for_name(name) if self._store else []
@@ -219,7 +230,7 @@ class Credentials:
 
     def issue_cert(self, spec: CertificateSpec,
                    chain: Optional[List['Credentials']] = None) -> 'Credentials':
-        key_type = spec.key_type if spec.key_type else self.key_type
+        key_type = spec.key_type or self.key_type
         creds = None
         if self._store:
             creds = self._store.load_credentials(
@@ -246,9 +257,7 @@ class Credentials:
         os.makedirs(self.hashdir, exist_ok=True)
         p = subprocess.run(args=[
             openssl, 'x509', '-hash', '-noout', '-in', self.cert_file
-        ], capture_output=True, text=True)
-        if p.returncode != 0:
-            raise Exception(f'openssl failed to compute cert hash: {p}')
+        ], capture_output=True, text=True, check=True)
         cert_hname = f'{p.stdout.strip()}.0'
         shutil.copy(self.cert_file, os.path.join(self.hashdir, cert_hname))
 
@@ -277,8 +286,7 @@ class CertStore:
         with open(cert_file, "wb") as fd:
             fd.write(creds.cert_pem)
             if chain:
-                for c in chain:
-                    fd.write(c.cert_pem)
+                fd.writelines(c.cert_pem for c in chain)
             if pkey_file is None:
                 fd.write(creds.pkey_pem)
         if pkey_file is not None:
@@ -287,8 +295,7 @@ class CertStore:
         with open(comb_file, "wb") as fd:
             fd.write(creds.cert_pem)
             if chain:
-                for c in chain:
-                    fd.write(c.cert_pem)
+                fd.writelines(c.cert_pem for c in chain)
             fd.write(creds.pkey_pem)
         creds.set_files(cert_file, pkey_file, comb_file)
         self._add_credentials(name, creds)
@@ -303,8 +310,7 @@ class CertStore:
             chain = chain[:-1]
         chain_file = os.path.join(self._store_dir, f'{name}-{infix}.pem')
         with open(chain_file, "wb") as fd:
-            for c in chain:
-                fd.write(c.cert_pem)
+            fd.writelines(c.cert_pem for c in chain)
 
     def _add_credentials(self, name: str, creds: Credentials):
         if name not in self._creds_by_name:
@@ -312,14 +318,14 @@ class CertStore:
         self._creds_by_name[name].append(creds)
 
     def get_credentials_for_name(self, name) -> List[Credentials]:
-        return self._creds_by_name[name] if name in self._creds_by_name else []
+        return self._creds_by_name.get(name, [])
 
     def get_cert_file(self, name: str, key_type=None) -> str:
-        key_infix = ".{0}".format(key_type) if key_type is not None else ""
+        key_infix = f".{key_type}" if key_type is not None else ""
         return os.path.join(self._store_dir, f'{name}{key_infix}.cert.pem')
 
     def get_pkey_file(self, name: str, key_type=None) -> str:
-        key_infix = ".{0}".format(key_type) if key_type is not None else ""
+        key_infix = f".{key_type}" if key_type is not None else ""
         return os.path.join(self._store_dir, f'{name}{key_infix}.pkey.pem')
 
     def get_combined_file(self, name: str, key_type=None) -> str:
@@ -344,17 +350,15 @@ class CertStore:
             cert = self.load_pem_cert(cert_file)
             pkey = self.load_pem_pkey(pkey_file)
             try:
-                now = datetime.now(tz=timezone.utc)
-                if check_valid and \
-                    ((cert.not_valid_after_utc < now) or
-                     (cert.not_valid_before_utc > now)):
-                    return None
-            except AttributeError:  # older python
-                now = datetime.now()
-                if check_valid and \
-                        ((cert.not_valid_after < now) or
-                         (cert.not_valid_before > now)):
-                    return None
+                before = cert.not_valid_before_utc
+                after = cert.not_valid_after_utc
+            except AttributeError:  # cryptography < 42.0.0
+                # the timestamps are already returned in UTC, just missing the time zone
+                before = cert.not_valid_before.replace(tzinfo=timezone.utc)
+                after = cert.not_valid_after.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            if check_valid and ((after < now) or (before > now)):
+                return None
             creds = Credentials(name=name, cert=cert, pkey=pkey, issuer=issuer)
             creds.set_store(self)
             creds.set_files(cert_file, pkey_file, comb_file)
@@ -370,13 +374,13 @@ class TestCA:
         store = CertStore(fpath=store_dir)
         creds = store.load_credentials(name="ca", key_type=key_type, issuer=None)
         if creds is None:
-            creds = TestCA._make_ca_credentials(name=name, key_type=key_type)
+            creds = cls._make_ca_credentials(name=name, key_type=key_type)
             store.save(creds, name="ca")
             creds.set_store(store)
         return creds
 
-    @staticmethod
-    def create_credentials(spec: CertificateSpec, issuer: Credentials, key_type: Any,
+    @classmethod
+    def create_credentials(cls, spec: CertificateSpec, issuer: Credentials, key_type: Any,
                            valid_from: timedelta = timedelta(days=-1),
                            valid_to: timedelta = timedelta(days=89),
                            ) -> Credentials:
@@ -386,23 +390,22 @@ class TestCA:
         :returns: the certificate and private key PEM file paths
         """
         if spec.domains and len(spec.domains):
-            creds = TestCA._make_server_credentials(name=spec.name, domains=spec.domains,
-                                                    issuer=issuer, valid_from=valid_from,
-                                                    valid_to=valid_to, key_type=key_type)
-        elif spec.client:
-            creds = TestCA._make_client_credentials(name=spec.name, issuer=issuer,
-                                                    email=spec.email, valid_from=valid_from,
-                                                    valid_to=valid_to, key_type=key_type)
-        elif spec.name:
-            creds = TestCA._make_ca_credentials(name=spec.name, issuer=issuer,
-                                                valid_from=valid_from, valid_to=valid_to,
-                                                key_type=key_type)
-        else:
-            raise Exception(f"unrecognized certificate specification: {spec}")
-        return creds
+            return cls._make_server_credentials(name=spec.name, domains=spec.domains,
+                                                issuer=issuer, valid_from=valid_from,
+                                                valid_to=valid_to, key_type=key_type,
+                                                domain_in_common_name_only=spec.domain_in_common_name_only)
+        if spec.client:
+            return cls._make_client_credentials(name=spec.name, issuer=issuer,
+                                                email=spec.email, valid_from=valid_from,
+                                                valid_to=valid_to, key_type=key_type)
+        if spec.name:
+            return cls._make_ca_credentials(name=spec.name, issuer=issuer,
+                                            valid_from=valid_from, valid_to=valid_to,
+                                            key_type=key_type)
+        raise CertError(f"unrecognized certificate specification: {spec}")
 
     @staticmethod
-    def _make_x509_name(org_name: Optional[str] = None, common_name: Optional[str] = None, parent: x509.Name = None) -> x509.Name:
+    def _make_x509_name(org_name: Optional[str] = None, common_name: Optional[str] = None, parent: Optional[x509.Name] = None) -> x509.Name:
         name_pieces = []
         if org_name:
             oid = NameOID.ORGANIZATIONAL_UNIT_NAME if parent else NameOID.ORGANIZATION_NAME
@@ -417,17 +420,17 @@ class TestCA:
     def _make_csr(
             subject: x509.Name,
             pkey: Any,
-            issuer_subject: Optional[Credentials],
+            issuer_subject: Optional[Union[Credentials, x509.Name]],
             valid_from_delta: Optional[timedelta] = None,
             valid_until_delta: Optional[timedelta] = None
     ) -> x509.CertificateBuilder:
         pubkey = pkey.public_key()
         issuer_subject = issuer_subject if issuer_subject is not None else subject
 
-        valid_from = datetime.now()
+        valid_from = datetime.now(timezone.utc)
         if valid_until_delta is not None:
             valid_from += valid_from_delta
-        valid_until = datetime.now()
+        valid_until = datetime.now(timezone.utc)
         if valid_until_delta is not None:
             valid_until += valid_until_delta
 
@@ -472,7 +475,8 @@ class TestCA:
         )
 
     @staticmethod
-    def _add_leaf_usages(csr: Any, domains: List[str], issuer: Credentials) -> Any:
+    def _add_leaf_usages(csr: Any, domains: List[str], issuer: Credentials,
+                         domain_in_common_name_only: bool = False) -> Any:
         names = []
         for name in domains:
             m = re.match(r'dns:(.+)', name)
@@ -481,11 +485,10 @@ class TestCA:
             else:
                 try:
                     names.append(x509.IPAddress(ipaddress.ip_address(name)))
-                # TODO: specify specific exceptions here
-                except:  # noqa: E722
+                except ValueError:
                     names.append(x509.DNSName(name))
 
-        return csr.add_extension(
+        csr = csr.add_extension(
             x509.BasicConstraints(ca=False, path_length=None),
             critical=True,
         ).add_extension(
@@ -493,9 +496,12 @@ class TestCA:
                 issuer.certificate.extensions.get_extension_for_class(
                     x509.SubjectKeyIdentifier).value),
             critical=False
-        ).add_extension(
-            x509.SubjectAlternativeName(names), critical=True,
-        ).add_extension(
+        )
+        if not domain_in_common_name_only:
+            csr = csr.add_extension(
+                x509.SubjectAlternativeName(names), critical=True,
+            )
+        return csr.add_extension(
             x509.ExtendedKeyUsage([
                 ExtendedKeyUsageOID.SERVER_AUTH,
             ]),
@@ -526,8 +532,8 @@ class TestCA:
         )
         return cert
 
-    @staticmethod
-    def _make_ca_credentials(name, key_type: Any,
+    @classmethod
+    def _make_ca_credentials(cls, name: str, key_type: Any,
                              issuer: Optional[Credentials] = None,
                              valid_from: timedelta = timedelta(days=-1),
                              valid_to: timedelta = timedelta(days=89),
@@ -539,46 +545,59 @@ class TestCA:
         else:
             issuer_subject = None
             issuer_key = pkey
-        subject = TestCA._make_x509_name(org_name=name, parent=issuer.subject if issuer else None)
-        csr = TestCA._make_csr(subject=subject,
-                               issuer_subject=issuer_subject, pkey=pkey,
-                               valid_from_delta=valid_from, valid_until_delta=valid_to)
-        csr = TestCA._add_ca_usages(csr)
+        subject = cls._make_x509_name(org_name=name, parent=issuer.subject if issuer else None)
+        csr = cls._make_csr(subject=subject,
+                            issuer_subject=issuer_subject, pkey=pkey,
+                            valid_from_delta=valid_from, valid_until_delta=valid_to)
+        csr = cls._add_ca_usages(csr)
         cert = csr.sign(private_key=issuer_key,
                         algorithm=hashes.SHA256(),
                         backend=default_backend())
         return Credentials(name=name, cert=cert, pkey=pkey, issuer=issuer)
 
-    @staticmethod
-    def _make_server_credentials(name: str, domains: List[str], issuer: Credentials,
+    @classmethod
+    def _make_server_credentials(cls,
+                                 name: str, domains: List[str], issuer: Credentials,
                                  key_type: Any,
                                  valid_from: timedelta = timedelta(days=-1),
                                  valid_to: timedelta = timedelta(days=89),
+                                 domain_in_common_name_only: bool = False,
                                  ) -> Credentials:
         pkey = _private_key(key_type=key_type)
-        subject = TestCA._make_x509_name(common_name=name, parent=issuer.subject)
-        csr = TestCA._make_csr(subject=subject,
-                               issuer_subject=issuer.certificate.subject, pkey=pkey,
-                               valid_from_delta=valid_from, valid_until_delta=valid_to)
-        csr = TestCA._add_leaf_usages(csr, domains=domains, issuer=issuer)
+        common_name = name
+        if domain_in_common_name_only:
+            if len(domains) != 1:
+                raise CertError("domain_in_common_name_only requires exactly one domain")
+            # Use the first domain as the common name, instead of `name`. This
+            # allows `name` to still be a unique name for reconfiguring the
+            # server.
+            common_name = domains[0]
+
+        subject = cls._make_x509_name(common_name=common_name, parent=issuer.subject)
+        csr = cls._make_csr(subject=subject,
+                            issuer_subject=issuer.certificate.subject, pkey=pkey,
+                            valid_from_delta=valid_from, valid_until_delta=valid_to)
+        csr = cls._add_leaf_usages(csr, domains=domains, issuer=issuer,
+                                   domain_in_common_name_only=domain_in_common_name_only)
         cert = csr.sign(private_key=issuer.private_key,
                         algorithm=hashes.SHA256(),
                         backend=default_backend())
         return Credentials(name=name, cert=cert, pkey=pkey, issuer=issuer)
 
-    @staticmethod
-    def _make_client_credentials(name: str,
+    @classmethod
+    def _make_client_credentials(cls,
+                                 name: str,
                                  issuer: Credentials, email: Optional[str],
                                  key_type: Any,
                                  valid_from: timedelta = timedelta(days=-1),
                                  valid_to: timedelta = timedelta(days=89),
                                  ) -> Credentials:
         pkey = _private_key(key_type=key_type)
-        subject = TestCA._make_x509_name(common_name=name, parent=issuer.subject)
-        csr = TestCA._make_csr(subject=subject,
-                               issuer_subject=issuer.certificate.subject, pkey=pkey,
-                               valid_from_delta=valid_from, valid_until_delta=valid_to)
-        csr = TestCA._add_client_usages(csr, issuer=issuer, rfc82name=email)
+        subject = cls._make_x509_name(common_name=name, parent=issuer.subject)
+        csr = cls._make_csr(subject=subject,
+                            issuer_subject=issuer.certificate.subject, pkey=pkey,
+                            valid_from_delta=valid_from, valid_until_delta=valid_to)
+        csr = cls._add_client_usages(csr, issuer=issuer, rfc82name=email)
         cert = csr.sign(private_key=issuer.private_key,
                         algorithm=hashes.SHA256(),
                         backend=default_backend())

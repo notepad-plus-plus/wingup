@@ -5,10 +5,8 @@
 FTP
 PORT
 RETR
-FAILURE
 </keywords>
 </info>
-# Server-side
 <reply>
 <servercmd>
 REPLY RETR 314 bluah you f00l!
@@ -16,7 +14,6 @@ REPLY SIZE 500 command not understood
 </servercmd>
 </reply>
 
-# Client-side
 <client>
 <server>
 ftp
@@ -29,7 +26,6 @@ ftp://%HOSTIP:%FTPPORT/%TESTNUMBER -P -
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 19
@@ -46,7 +42,6 @@ PWD
 TYPE I
 SIZE %TESTNUMBER
 RETR %TESTNUMBER
-QUIT
 </protocol>
 </verify>
 </testcase>

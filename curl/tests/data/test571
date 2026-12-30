@@ -8,10 +8,10 @@
 <keywords>
 RTSP
 RTP
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data1 crlf="headers">
 RTSP/1.0 200 OK
@@ -72,14 +72,10 @@ rtp: part 4 channel 0 size 63
 </servercmd>
 </reply>
 
-# Client-Side
 <client>
 <server>
 rtsp
 </server>
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 RTSP RTP Interleaving Test

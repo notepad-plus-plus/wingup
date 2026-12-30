@@ -4,10 +4,11 @@
 <keywords>
 HTTP
 CURLOPT_AWS_SIGV4
+aws-sigv4
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data nocheck="yes">
 HTTP/1.1 302 OK
@@ -28,7 +29,6 @@ Content-Length: 0
 </data2>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -39,21 +39,18 @@ SSL
 Debug
 crypto
 aws
+sha256
 </features>
 
 <name>
 HTTP AWS_SIGV4 with two providers
 </name>
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <command>
 http://127.0.0.1:9000/%TESTNUMBER/testapi/test 127.0.0.1:9000:%HOSTIP:%HTTPPORT
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <strip>
 ^Content-Type:.*

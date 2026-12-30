@@ -42,9 +42,10 @@ indicate that it was made for the hostname or address curl connects to, or the
 connection fails. The certificate has to have the same name as is used in the
 URL you operate against.
 
-curl considers the server the intended one when the Common Name field or a
-Subject Alternate Name field in the certificate matches the hostname in the
-URL to which you told curl to connect.
+curl considers the server the intended one when a name in the Subject
+Alternate Name field in the certificate matches the hostname in the URL to
+which you told curl to connect. Some TLS backends also support the legacy
+Common Name field.
 
 When the *verify* value is 0, the connection succeeds regardless of the names
 in the certificate. Use that ability with caution.
@@ -88,12 +89,14 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com");
 
     /* Set the default value: strict name check please */
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
 
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
   }
 }
 ~~~

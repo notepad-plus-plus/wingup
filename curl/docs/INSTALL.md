@@ -13,12 +13,45 @@ document does not describe how to install curl or libcurl using such a binary
 package. This document describes how to compile, build and install curl and
 libcurl from [source code](https://curl.se/download.html).
 
+## Verifying the source archive
+
+Before unpacking a downloaded release tarball, verify its GPG signature
+against the published key. The signature (`.asc`) is available next to
+the tarball on https://curl.se/download.html.
+
+    gpg --verify curl-X.Y.Z.tar.gz.asc curl-X.Y.Z.tar.gz
+
+You can find the signing key fingerprint, and reproducible-release
+verification, documented in
+[docs/VERIFY.md](https://github.com/curl/curl/blob/master/docs/VERIFY.md).
+
+This protects against tampered mirrors and CDNs, MITM proxies, but not against
+a compromised maintainer signing key.
+
+## Building from source
+
+You can use autotools or CMake to build curl from source. They both work well
+and have close to feature parity.
+
+autotools' advantages are wide portability and the Unix philosophy, while
+CMake typically has faster configuration and build times, and supports MSVC.
+
+Option defaults and dependency detection details may differ.
+
+With both build tools, some features require Perl, and the pytest test suite
+requires Python.
+
+You can find live examples for both tools and build cases in curl's CI
+scripts: `.github/workflows/*.yml` and `appveyor.*` (in the Git repository).
+For CMake-specific instructions, see
+[INSTALL-CMAKE.md](https://github.com/curl/curl/blob/master/docs/INSTALL-CMAKE.md).
+
 ## Building using vcpkg
 
 You can download and install curl and libcurl using
 the [vcpkg](https://github.com/Microsoft/vcpkg) dependency manager:
 
-    git clone https://github.com/Microsoft/vcpkg
+    git clone --depth 1 https://github.com/Microsoft/vcpkg
     cd vcpkg
     ./bootstrap-vcpkg.sh
     ./vcpkg integrate install
@@ -64,7 +97,7 @@ If you have write permission in that directory, you can do 'make install'
 without being root. An example of this would be to make a local install in
 your own home directory:
 
-    ./configure --prefix=$HOME
+    ./configure --prefix="$HOME"
     make
     make install
 
@@ -109,8 +142,8 @@ running configure like:
     ./configure --disable-shared
 
 The configure script is primarily done to work with shared/dynamic third party
-dependencies. When linking with shared libraries, the dependency "chain" is
-handled automatically by the library loader - on all modern systems.
+dependencies. When linking with shared libraries, the library loader handles
+the dependency "chain" automatically - on all modern systems.
 
 If you instead link with a static library, you need to provide all the
 dependency libraries already at the link command line.
@@ -128,36 +161,41 @@ Building statically is not for the faint of heart.
 
 ## Debug
 
-If you are a curl developer and use gcc, you might want to enable more debug
-options with the `--enable-debug` option.
+If you are a curl developer and use gcc, you might want to enable curl debug
+features (for developing curl) with the `--enable-debug` option.
 
 curl can be built to use a whole range of libraries to provide various useful
 services, and configure tries to auto-detect a decent default. If you want to
 alter it, you can select how to deal with each individual library.
 
+To debug the build itself, you can set the environment variable
+`CURL_TRACE_PKG_CONFIG` to a non-empty value to enable detailed trace
+information and verbose errors from `pkg-config` module detection invocations.
+
 ## Select TLS backend
 
-These options are provided to select the TLS backend to use.
+These are the options available to select the TLS backend to use.
 
 - AmiSSL: `--with-amissl`
 - GnuTLS: `--with-gnutls`.
 - mbedTLS: `--with-mbedtls`
-- OpenSSL: `--with-openssl` (also for BoringSSL, AWS-LC, LibreSSL, and quictls)
+- OpenSSL: `--with-openssl` (also for AWS-LC, BoringSSL, LibreSSL, and quictls)
 - Rustls: `--with-rustls`
 - Schannel: `--with-schannel`
 - wolfSSL: `--with-wolfssl`
 
 You can build curl with *multiple* TLS backends at your choice, but some TLS
-backends cannot be combined: if you build with an OpenSSL fork (or wolfSSL),
-you cannot add another OpenSSL fork (or wolfSSL) because they have
-conflicting identical symbol names.
+backends cannot coexist: if you build with OpenSSL (or fork), you cannot add
+another OpenSSL fork because they have conflicting identical symbol names.
+wolfSSL 5.7.6+, depending on its build options, can coexist with OpenSSL (and
+forks).
 
 When you build with multiple TLS backends, you can select the active one at
 runtime when curl starts up.
 
 ### Selecting TLS Trust Anchors Defaults
 
-Verifying a server certificate established a chain of trust that needs to
+Verifying a server certificate establishes a chain of trust that needs to
 start somewhere. Those "root" certificates make the set of Trust Anchors.
 
 While the build system tries to find good defaults on the platform you
@@ -173,6 +211,15 @@ use, you may specify these explicitly. The following options are provided:
   no other certificates configured by the application.
 - `--with-apple-sectrust`: use the system "SecTrust" service on Apple
   operating systems for verification. (Added in 8.17.0)
+- `--enable-ca-native`: use the Windows system CA store for verification.
+  (Added in 8.19.0)
+- `--disable-ca-search`: prevent the curl tool searching for a CA bundle
+  (`curl-ca-bundle.crt`) in its own directory and in PATH on Windows.
+  To improve security by not picking up potentially outdated or crafted
+  CA roots. (Added in 8.11.0)
+- `--enable-ca-search-safe`: restrict the curl tool searching for a CA bundle
+  to its own directory. A safe option if the curl tool resides in a protected
+  directory with the CA bundle kept in the same directory. (Added in 8.11.0)
 
 ## MultiSSL and HTTP/3
 
@@ -202,8 +249,8 @@ Building for Windows Vista/Server 2008 is required as a minimum.
 
 You can build curl with:
 
-- Microsoft Visual Studio 2010 v10.0 or later (`_MSC_VER >= 1600`)
-- MinGW-w64 3.0 or later (`__MINGW64_VERSION_MAJOR >= 3`)
+- Microsoft Visual Studio 2010 10.0 or greater (`_MSC_VER >= 1600`)
+- mingw-w64 3.0 or greater (`__MINGW64_VERSION_MAJOR >= 3`)
 
 ## Building Windows DLLs and C runtime (CRT) linkage issues
 
@@ -217,7 +264,8 @@ understanding if you are not going to follow the advice given above.
 
 - [How To Use the C Runtime](https://learn.microsoft.com/troubleshoot/developer/visualstudio/cpp/libraries/use-c-run-time)
 - [Runtime Library Compiler Options](https://learn.microsoft.com/cpp/build/reference/md-mt-ld-use-run-time-library)
-- [Potential Errors Passing CRT Objects Across DLL Boundaries](https://learn.microsoft.com/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries)
+- [Potential Errors Passing CRT Objects
+  Across DLL Boundaries](https://learn.microsoft.com/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries)
 
 If your app is misbehaving in some strange way, or it is suffering from memory
 corruption, before asking for further help, please try first to rebuild every
@@ -228,58 +276,56 @@ If you get linkage errors read section 5.7 of the FAQ document.
 
 ## Cygwin
 
-Almost identical to the Unix installation. Essentially run the configure script in the
-curl source tree root with `sh configure`, then run `make`.
+Almost identical to the Unix installation. Download the `curl` source code,
+then essentially run the configure script in the curl source tree root with
+`sh configure`, then run `make`.
 
-To expand on building with `cygwin` first ensure it is in your path, and there are no
-conflicting tools (*i.e. Chocolatey with sed package*). If so move `cygwin` ahead of any items
-in your path that would conflict with `cygwin` commands, making sure you have the `sh`
-executable in `/bin/` or you see the configure fail toward the end.
+To expand on building with Cygwin first ensure it is in your path, and
+there are no conflicting tools (*i.e. Chocolatey with sed package*). If so
+move Cygwin ahead of any items in your path that would conflict with
+Cygwin commands, making sure you have the `sh` executable in `/bin/` or
+you see the configure fail toward the end.
 
-Download the setup installer from
-[`cygwin`](https://cygwin.com/) to begin. Additional `cygwin`
-packages are needed for the install. For more on installing packages visit
-[`cygwin setup`](https://cygwin.com/faq/faq.html#faq.setup.cli).
+Download the setup installer from [Cygwin](https://cygwin.com/) to begin.
+Additional Cygwin packages are needed for the install. For more on
+installing packages visit
+[Cygwin Setup](https://cygwin.com/faq/faq.html#faq.setup.cli).
 
-Either run setup-x86_64.exe, then search and select packages individually, or try:
+Either run `setup-x86_64.exe`, then search and select packages individually,
+or try:
 
-    setup-x86_64.exe -P binutils -P gcc-core -P libpsl-devel -P libtool -P perl -P make
+    setup-x86_64.exe --no-admin -q -I -P binutils,gcc-core,libpsl-devel,libtool,perl,make
 
-If the latter, matching packages should appear in the install rows (*is fickle though*) after selecting
-the download site i.e. `https://mirrors.kernel.org/`. In either case, follow the GUI prompts
-until you reach the "Select Packages" window; then select packages, click next, and finish
-the `cygwin` package installation.
-
-Download the latest version of the `cygwin` packages required (*and suggested*) for a successful install:
+Expand the below details to show the list of required packages for a
+successful Cygwin install:
 
 <details>
     <summary>Package List</summary>
 
 ```
-  binutil - required
-  gcc-core - required
-  libpsl-devel - required
-  libtool - required
-  perl - required
-  make - required
-  - NOTE - if there is an error regarding make, open the cygwin terminal, and run:
-    ln -s /usr/bin/make /usr/bin/gmake
+binutils
+gcc-core
+libpsl-devel
+libtool
+perl
+make
 ```
 
 </details>
 
-Once all the packages have been installed, begin the process of installing curl from the source code:
+Once all the packages have been installed, begin the process of installing
+curl from the source code:
 
 <details>
     <summary>configure_options</summary>
 
 ```
-    --with-gnutls
-    --with-mbedtls
-    --with-openssl (also works for OpenSSL forks)
-    --with-rustls
-    --with-wolfssl
-    --without-ssl
+--with-gnutls
+--with-mbedtls
+--with-openssl (also works for OpenSSL forks)
+--with-rustls
+--with-wolfssl
+--without-ssl
 ```
 
 </details>
@@ -287,15 +333,20 @@ Once all the packages have been installed, begin the process of installing curl 
 1. `sh configure <configure_options>`
 2. `make`
 
-If any error occurs during curl installation, try:
+> [!Note]
+> If an error occurs during the installation, then try:
 
-- reinstalling the required `cygwin` packages from the list above
-- temporarily move `cygwin` to the top of your path
-- install all of the suggested `cygwin` packages
+- Using `cmake` to configure and/or build
+- Using `ninja` to build (much faster)
+- Reinstalling the required Cygwin packages from the list above without
+  passing `-I` to `setup-x86_64`
+- Temporarily moving Cygwin to the top of your path
+- Installing all of the Cygwin build packages using
+  `setup-x86_64 --build-depends curl`
 
 ## MS-DOS
 
-You can use either autotools or cmake:
+You can use either autotools or CMake:
 
 ```sh
 ./configure \
@@ -326,7 +377,7 @@ cmake . \
 
 Notes:
 
-- Requires DJGPP 2.04 or upper.
+- Requires DJGPP 2.04 or greater.
 
 - Compile Watt-32 (and OpenSSL) with the same version of DJGPP. Otherwise
   things go wrong because things like FS-extensions and `errno` values have
@@ -334,7 +385,7 @@ Notes:
 
 ## AmigaOS
 
-You can use either autotools or cmake:
+You can use either autotools or CMake:
 
 ```sh
 ./configure \
@@ -364,52 +415,6 @@ cmake . \
   -DCURL_USE_LIBPSL=OFF
 ```
 
-## Disabling Specific Protocols in Windows builds
-
-The configure utility, unfortunately, is not available for the Windows
-environment, therefore, you cannot use the various disable-protocol options of
-the configure utility on this platform.
-
-You can use specific defines to disable specific protocols and features. See
-[CURL-DISABLE](https://github.com/curl/curl/blob/master/docs/CURL-DISABLE.md)
-for the full list.
-
-If you want to set any of these defines you have the following options:
-
-- Modify `lib/config-win32.h`
-- Modify `lib/curl_setup.h`
-- Modify the "Preprocessor Definitions" in the libcurl project
-
-Note: The pre-processor settings can be found using the Visual Studio IDE
-under "Project -> Properties -> Configuration Properties -> C/C++ ->
-Preprocessor".
-
-## Using BSD-style lwIP instead of Winsock TCP/IP stack in Windows builds
-
-In order to compile libcurl and curl using BSD-style lwIP TCP/IP stack it is
-necessary to make the definition of the preprocessor symbol `USE_LWIPSOCK`
-visible to libcurl and curl compilation processes. To set this definition you
-have the following alternatives:
-
-- Modify `lib/config-win32.h`
-- Modify the "Preprocessor Definitions" in the libcurl project
-
-Note: The pre-processor settings can be found using the Visual Studio IDE
-under "Project -> Properties -> Configuration Properties -> C/C++ ->
-Preprocessor".
-
-Once that libcurl has been built with BSD-style lwIP TCP/IP stack support, in
-order to use it with your program it is mandatory that your program includes
-lwIP header file `<lwip/opt.h>` (or another lwIP header that includes this)
-before including any libcurl header. Your program does not need the
-`USE_LWIPSOCK` preprocessor definition which is for libcurl internals only.
-
-Compilation has been verified with lwIP 1.4.0.
-
-This BSD-style lwIP TCP/IP stack support must be considered experimental given
-that it has been verified that lwIP 1.4.0 still needs some polish, and libcurl
-might yet need some additional adjustment.
-
 ## Important static libcurl usage note
 
 When building an application that uses the static libcurl library on Windows,
@@ -419,10 +424,10 @@ for dynamic import symbols.
 ## Legacy Windows and SSL
 
 Schannel (from Windows SSPI), is the native SSL library in Windows. Schannel
-in Windows <= XP is unable to connect to servers that no longer support the
-legacy handshakes and algorithms used by those versions. If you are using curl
-in one of those earlier versions of Windows you should choose another SSL
-backend such as OpenSSL.
+in earlier Windows versions may be unable to connect to servers that no longer
+support the legacy handshakes and algorithms used by those versions. If you
+are using curl in such Windows versions you should choose another SSL backend
+such as OpenSSL.
 
 # Android
 
@@ -442,7 +447,7 @@ with CMake, where `ANDROID_NDK_HOME` points into your NDK:
 cmake . \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-29 \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME"/build/cmake/android.toolchain.cmake \
   -DCURL_ENABLE_SSL=OFF \
   -DCURL_USE_LIBPSL=OFF
 ```
@@ -450,18 +455,18 @@ cmake . \
 with `configure`, on macOS:
 
 ```sh
-export ANDROID_NDK_HOME=~/Library/Android/sdk/ndk/25.1.8937393 # Point into your NDK.
+export ANDROID_NDK_HOME="$HOME"/Library/Android/sdk/ndk/25.1.8937393  # Point into your NDK
 # Same tag for Apple Silicon. Other OS values here:
 #   https://developer.android.com/ndk/guides/other_build_systems#overview
 export HOST_TAG=darwin-x86_64
-export TOOLCHAIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG
-export AR=$TOOLCHAIN/bin/llvm-ar
-export AS=$TOOLCHAIN/bin/llvm-as
-export CC=$TOOLCHAIN/bin/aarch64-linux-android29-clang
-export CXX=$TOOLCHAIN/bin/aarch64-linux-android29-clang++
-export LD=$TOOLCHAIN/bin/ld
-export RANLIB=$TOOLCHAIN/bin/llvm-ranlib
-export STRIP=$TOOLCHAIN/bin/llvm-strip
+export TOOLCHAIN="$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/$HOST_TAG
+export AR="$TOOLCHAIN"/bin/llvm-ar
+export AS="$TOOLCHAIN"/bin/llvm-as
+export CC="$TOOLCHAIN"/bin/aarch64-linux-android29-clang
+export CXX="$TOOLCHAIN"/bin/aarch64-linux-android29-clang++
+export LD="$TOOLCHAIN"/bin/ld
+export RANLIB="$TOOLCHAIN"/bin/llvm-ranlib
+export STRIP="$TOOLCHAIN"/bin/llvm-strip
 ```
 
 When building on Linux or targeting other API levels or architectures, you need
@@ -478,10 +483,10 @@ install `libssl.a` and `libcrypto.a` to `$TOOLCHAIN/sysroot/usr/lib` and copy
 for Android using OpenSSL like this:
 
 ```sh
-# For OpenSSL/BoringSSL. In general, you need to the SSL/TLS layer's transitive
-# dependencies if you are linking statically.
-LIBS='-lssl -lcrypto -lc++'
-./configure --host aarch64-linux-android --with-pic --disable-shared --with-openssl="$TOOLCHAIN/sysroot/usr"
+# For AWS-LC/BoringSSL/OpenSSL. In general, you need to the SSL/TLS layer's
+# transitive dependencies if you are linking statically.
+export LIBS='-lssl -lcrypto -lc++'
+./configure --host aarch64-linux-android --with-pic --disable-shared --with-openssl="$TOOLCHAIN"/sysroot/usr
 ```
 
 # IBM i
@@ -530,8 +535,8 @@ of cross-compiling for the IBM 405GP PowerPC processor using the toolchain on
 Linux.
 
 ```sh
-export PATH=$PATH:/opt/hardhat/devkit/ppc/405/bin
-export CPPFLAGS="-I/opt/hardhat/devkit/ppc/405/target/usr/include"
+export PATH="$PATH":/opt/hardhat/devkit/ppc/405/bin
+export CPPFLAGS=-I/opt/hardhat/devkit/ppc/405/target/usr/include
 export AR=ppc_405-ar
 export AS=ppc_405-as
 export LD=ppc_405-ld
@@ -540,15 +545,15 @@ export CC=ppc_405-gcc
 export NM=ppc_405-nm
 
 ./configure \
-  --target=powerpc-hardhat-linux
-  --host=powerpc-hardhat-linux
-  --build=i586-pc-linux-gnu
-  --prefix=/opt/hardhat/devkit/ppc/405/target/usr/local
+  --target=powerpc-hardhat-linux \
+  --host=powerpc-hardhat-linux \
+  --build=i586-pc-linux-gnu \
+  --prefix=/opt/hardhat/devkit/ppc/405/target/usr/local \
   --exec-prefix=/usr/local
 ```
 
 The `--prefix` parameter specifies where curl gets installed. If `configure`
-completes successfully, do `make` and `make install` as usual.
+completes, do `make` and `make install` as usual.
 
 In some cases, you may be able to simplify the above commands to as little as:
 
@@ -556,7 +561,7 @@ In some cases, you may be able to simplify the above commands to as little as:
 
 # REDUCING SIZE
 
-There are a number of configure options that can be used to reduce the size of
+There are a number of configure options that you can use to reduce the size of
 libcurl for embedded applications where binary size is an important factor.
 First, be sure to set the `CFLAGS` variable when configuring with any relevant
 compiler optimization flags to reduce the size of the binary. For gcc, this
@@ -569,7 +574,7 @@ may be relevant in some environments: `-march=X`, `-mthumb`, `-m32`,
 
 For example, this is how to combine a few of these options:
 
-    ./configure CC=gcc CFLAGS='-Os -ffunction-sections' LDFLAGS='-Wl,--gc-sections'...
+    ./configure CC=gcc CFLAGS='-Os -ffunction-sections' LDFLAGS='-Wl,--gc-sections' ...
 
 Note that newer compilers often produce smaller code than older versions
 due to improved optimization.
@@ -588,7 +593,6 @@ disabling support for some features (run `./configure --help` to see them all):
 - `--disable-http-auth` (all HTTP authentication)
 - `--disable-kerberos-auth` (cryptographic authentication)
 - `--disable-negotiate-auth` (cryptographic authentication)
-- `--disable-ntlm` (NTLM authentication)
 - `--disable-alt-svc` (HTTP Alt-Svc)
 - `--disable-ares` (the C-ARES DNS library)
 - `--disable-cookies` (HTTP cookies)
@@ -608,7 +612,6 @@ disabling support for some features (run `./configure --help` to see them all):
 - `--disable-proxy` (HTTP and SOCKS proxies)
 - `--disable-socketpair` (socketpair for asynchronous name resolving)
 - `--disable-threaded-resolver` (threaded name resolver)
-- `--disable-tls-srp` (Secure Remote Password authentication for TLS)
 - `--disable-unix-sockets` (Unix sockets)
 - `--disable-verbose` (eliminates debugging strings and error code strings)
 - `--disable-versioned-symbols` (versioned symbols)
@@ -619,14 +622,16 @@ disabling support for some features (run `./configure --help` to see them all):
 - `--without-ngtcp2` (HTTP/2 using ngtcp2)
 - `--without-zstd` (Zstd on-the-fly decompression)
 - `--without-libidn2` (internationalized domain names)
-- `--without-librtmp` (RTMP)
 - `--without-ssl` (SSL/TLS)
 - `--without-zlib` (gzip/deflate on-the-fly decompression)
 
+You can find the CMake-equivalents in
+[INSTALL-CMAKE.md](https://github.com/curl/curl/blob/master/docs/INSTALL-CMAKE.md).
+
 Be sure also to strip debugging symbols from your binaries after compiling
-using 'strip' or an option like `-s`. If space is really tight, you may be able
-to gain a few bytes by removing some unneeded sections of the shared library
-using the -R option to objcopy (e.g. the .comment section).
+using `strip` or an option like `-s`. If space is tight, you may be able
+to gain a few bytes by removing unneeded sections of the shared library using
+the `-R` option to objcopy (e.g. the `.comment` section).
 
 Using these techniques it is possible to create a basic HTTP-only libcurl
 shared library for i386 Linux platforms that is only 137 KiB in size

@@ -69,6 +69,10 @@ HSTS and Alt-Svc information to be stored and used subsequently. Disabling
 certificate verification can make libcurl trust and use such information from
 malicious servers.
 
+For LDAP, this option is supported when using the OpenLDAP backend, and with
+the WinLDAP backend since 8.22.0. With AppleLDAP, the certificate chain is
+still verified when this option is disabled.
+
 # DEFAULT
 
 1 - enabled
@@ -82,12 +86,14 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com");
 
     /* Set the default value: strict certificate check please */
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
 
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
   }
 }
 ~~~

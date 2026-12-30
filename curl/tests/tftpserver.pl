@@ -38,7 +38,7 @@ use serverhelp qw(
     );
 
 my $verbose = 0;     # set to 1 for debugging
-my $port = 8997;     # just a default
+my $port = 8997;     # a default
 my $ipvnum = 4;      # default IP version of tftp server
 my $idnum = 1;       # default tftp server instance number
 my $proto = 'tftp';  # protocol the tftp server speaks
@@ -49,7 +49,7 @@ my $srcdir;
 
 my $flags  = "";
 my $path   = '.';
-my $logdir = $path .'/log';
+my $logdir = $path . '/log';
 
 while(@ARGV) {
     if($ARGV[0] eq '--pidfile') {
@@ -119,11 +119,11 @@ if(!$logfile) {
     $logfile = server_logfilename($logdir, $proto, $ipvnum, $idnum);
 }
 
-$flags .= "--pidfile \"$pidfile\" ".
-    "--portfile \"$portfile\" ".
-    "--logfile \"$logfile\" ".
+$flags .= "--pidfile \"$pidfile\" " .
+    "--portfile \"$portfile\" " .
+    "--logfile \"$logfile\" " .
     "--logdir \"$logdir\" ";
 $flags .= "--ipv$ipvnum --port $port --srcdir \"$srcdir\"";
 
 $| = 1;
-exec("exec ".server_exe('tftpd')." $flags");
+exec("exec " . server_exe('tftpd') . " $flags");

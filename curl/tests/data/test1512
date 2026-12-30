@@ -4,10 +4,10 @@
 <keywords>
 HTTP
 GLOBAL DNS CACHE
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data1 crlf="headers">
 HTTP/1.1 200 OK
@@ -43,14 +43,10 @@ file contents should appear once for each file
 </data4>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
 </server>
-<tool>
-lib%TESTNUMBER
-</tool>
 <name>
 GLOBAL CACHE test over two easy performs
 </name>
@@ -59,7 +55,6 @@ GLOBAL CACHE test over two easy performs
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="headers">
 GET /path/%TESTNUMBER0001 HTTP/1.1

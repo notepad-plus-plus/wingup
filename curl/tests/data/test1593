@@ -7,10 +7,10 @@ HTTP GET
 HTTP replaced headers
 CURLOPT_TIMECONDITION
 If-Modified-Since
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data nocheck="yes">
 HTTP/1.1 304 Not Modified
@@ -19,7 +19,6 @@ Server: test-server/swsclose
 
 </data>
 </reply>
-# Client-side
 <client>
 <server>
 http
@@ -27,9 +26,6 @@ http
 <name>
 HTTP custom header overrides CURLOPT_TIMECONDITION
 </name>
-<tool>
-lib%TESTNUMBER
-</tool>
 <command>
 http://%HOSTIP:%HTTPPORT/%TESTNUMBER
 </command>

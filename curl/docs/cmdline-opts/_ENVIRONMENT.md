@@ -3,7 +3,8 @@
 # ENVIRONMENT
 The environment variables can be specified in lower case or upper case. The
 lower case version has precedence. `http_proxy` is an exception as it is only
-available in lower case.
+available in lower case. (Note that some systems, like Windows, do not
+differentiate between environment variables using different case.)
 
 Using an environment variable to set the proxy has the same effect as using
 the --proxy option.
@@ -89,7 +90,9 @@ file location mechanisms and should be set to the full file path.
 If curl was built with HTTP/3 support, setting this environment variable to a
 local directory makes curl produce **qlogs** in that directory, using file
 names named after the destination connection id (in hex). Do note that these
-files can become rather large. Works with the ngtcp2 and quiche QUIC backends.
+files can become rather large. The ngtcp2 backend supports **qlogs** on Windows
+and other platforms. The quiche backend supports them only on non-Windows builds
+with library support for writing them to files.
 
 ## `SHELL`
 Used on VMS when trying to detect if using a **DCL** or a **Unix** shell.

@@ -10,16 +10,14 @@ RFC4954
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <servercmd>
 AUTH EXTERNAL
 REPLY AUTH 334 EXTERNAL supported
-REPLY = 235 Authenticated
+REPLY  235 Authenticated
 </servercmd>
 </reply>
 
-# Client-side
 <client>
 <server>
 smtp
@@ -35,12 +33,11 @@ mail body
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="yes">
 EHLO %TESTNUMBER
 AUTH EXTERNAL
-=
+
 MAIL FROM:%LTsender@example.com%GT
 RCPT TO:%LTrecipient@example.com%GT
 DATA

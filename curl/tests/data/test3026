@@ -5,14 +5,13 @@
 curl_global_init
 thread-safe
 slow
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 </reply>
 
-# Client-side
 <client>
 # require the threaded resolver only because it means pthreads might
 # be used for it
@@ -23,12 +22,8 @@ threaded-resolver
 <name>
 curl_global_init thread-safety
 </name>
-<tool>
-lib%TESTNUMBER
-</tool>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 0

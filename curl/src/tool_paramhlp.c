@@ -64,8 +64,7 @@ struct getout *new_getout(struct OperationConfig *config)
 
    countcrlf TRUE - return number of bytes from the start that are ONLY CR or
    LF or NULL.
-
-*/
+ */
 static size_t memcrlf(char *orig,
                       bool countcrlf, /* TRUE if we count CRLF, FALSE
                                          if we count non-CRLF */
@@ -141,9 +140,13 @@ ParameterError file2memory_range(char **bufp, size_t *size, FILE *file,
     curlx_dyn_init(&dyn, MAX_FILE2MEMORY);
     do {
       char buffer[4096];
+      size_t toread = sizeof(buffer);
       size_t n_add;
       char *ptr_add;
-      nread = fread(buffer, 1, sizeof(buffer), file);
+      /* Leave bytes after the inclusive end offset for the next stdin read. */
+      if(endo - offset < (curl_off_t)toread)
+        toread = (size_t)(endo - offset) + 1;
+      nread = fread(buffer, 1, toread, file);
       if(ferror(file)) {
         curlx_dyn_free(&dyn);
         *size = 0;
@@ -168,15 +171,12 @@ ParameterError file2memory_range(char **bufp, size_t *size, FILE *file,
           }
         }
         if(n_add) {
-          if((curl_off_t)(n_add + offset) > endo)
-            n_add = (size_t)(endo - offset + 1);
-
           if(curlx_dyn_addn(&dyn, ptr_add, n_add))
             return PARAM_NO_MEM;
 
-          offset += n_add;
-          if(offset > endo)
+          if((curl_off_t)n_add > endo - offset)
             break;
+          offset += n_add;
         }
       }
     } while(!feof(file));
@@ -286,47 +286,33 @@ ParameterError str2unummax(long *val, const char *str, long max)
  * milliseconds that corresponds in the given address. Return PARAM_OK on
  * success, otherwise a parameter error enum. ONLY ACCEPTS POSITIVE NUMBERS!
  *
- * The 'max' argument is the maximum value allowed, as the numbers are often
- * multiplied when later used.
- *
  * Since this function gets called with the 'nextarg' pointer from within the
  * getparameter a lot, we must check it for NULL before accessing the str
  * data.
+ *
+ * Verified in test 1623
  */
 
-ParameterError secs2ms(long *valp, const char *str)
+ParameterError secs2ms(long *val, const char *str)
 {
   curl_off_t secs;
-  long ms = 0;
-  const unsigned int digs[] = {
-    1,
-    10,
-    100,
-    1000,
-    10000,
-    100000,
-    1000000,
-    10000000,
-    100000000
-  };
+  int ms = 0;
   if(!str || curlx_str_number(&str, &secs, LONG_MAX / 1000 - 1))
     return PARAM_BAD_NUMERIC;
   if(!curlx_str_single(&str, '.')) {
-    curl_off_t fracs;
-    const char *s = str;
-    size_t len;
-    if(curlx_str_number(&str, &fracs, CURL_OFF_T_MAX))
-      return PARAM_NUMBER_TOO_LARGE;
-    /* how many milliseconds are in fracs ? */
-    len = (str - s);
-    while((len > CURL_ARRAYSIZE(digs) || (fracs > LONG_MAX / 100))) {
-      fracs /= 10;
-      len--;
-    }
-    ms = ((long)fracs * 100) / digs[len - 1];
+    int place = 100;
+    if(!ISDIGIT(*str))
+      return PARAM_BAD_NUMERIC;
+    /* Digits after the third are below millisecond resolution. */
+    do {
+      ms += (*str++ - '0') * place;
+      place /= 10;
+    } while(ISDIGIT(*str));
   }
+  if(curlx_str_single(&str, '\0'))
+    return PARAM_BAD_NUMERIC; /* trailing garbage */
 
-  *valp = ((long)secs * 1000) + ms;
+  *val = ((long)secs * 1000) + ms;
   return PARAM_OK;
 }
 
@@ -483,7 +469,8 @@ ParameterError proto2num(const char * const *val, char **ostr, const char *str)
            if no protocols are allowed */
         if(action == set)
           protoset[0] = NULL;
-        warnf("unrecognized protocol '%s'", buffer);
+        errorf("unrecognized protocol '%s'", buffer);
+        return PARAM_BAD_USE;
       }
     }
     if(next)

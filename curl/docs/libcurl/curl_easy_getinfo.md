@@ -67,7 +67,7 @@ Certificate chain. See CURLINFO_CERTINFO(3)
 
 ## CURLINFO_CONDITION_UNMET
 
-Whether or not a time conditional was met or 304 HTTP response.
+Whether a time condition prevented the transfer or the server returned 304.
 See CURLINFO_CONDITION_UNMET(3)
 
 ## CURLINFO_CONNECT_TIME
@@ -303,6 +303,10 @@ RTSP session ID. See CURLINFO_RTSP_SESSION_ID(3)
 ## CURLINFO_SCHEME
 
 The scheme used for the connection. See CURLINFO_SCHEME(3)
+
+## CURLINFO_SIZE_DELIVERED
+
+Number of bytes passed to the write callback. See CURLINFO_SIZE_DELIVERED(3)
 
 ## CURLINFO_SIZE_DOWNLOAD
 

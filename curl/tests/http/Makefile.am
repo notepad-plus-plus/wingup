@@ -28,14 +28,20 @@ TESTENV =                               \
   testenv/certs.py                      \
   testenv/client.py                     \
   testenv/curl.py                       \
+  testenv/dnsd.py                       \
   testenv/dante.py                      \
   testenv/env.py                        \
+  testenv/h2o.py                        \
   testenv/httpd.py                      \
+  testenv/mitm.py                       \
   testenv/mod_curltest/mod_curltest.c   \
   testenv/nghttpx.py                    \
   testenv/ports.py                      \
   testenv/sshd.py                       \
   testenv/vsftpd.py                     \
+  testenv/wsserver.py                   \
+  testenv/ws_4frames_server.py          \
+  testenv/ws_dl_server.py               \
   testenv/ws_echo_server.py
 
 EXTRA_DIST =             \
@@ -63,19 +69,24 @@ EXTRA_DIST =             \
   test_18_methods.py     \
   test_19_shutdown.py    \
   test_20_websockets.py  \
+  test_21_resolve.py     \
+  test_22_httpsrr.py     \
+  test_23_ech.py         \
+  test_24_ocsp.py        \
   test_30_vsftpd.py      \
   test_31_vsftpds.py     \
   test_32_ftps_vsftpd.py \
   test_40_socks.py       \
   test_50_scp.py         \
   test_51_sftp.py        \
+  test_60_h3_proxy.py    \
   $(TESTENV)
 
 clean-local:
-	rm -rf *.pyc __pycache__
+	rm -rf ./*.pyc __pycache__
 	rm -rf gen
 
 check: libtests
 
 libtests:
-	@(cd ../libtests; $(MAKE) check)
+	@(cd ../libtest && $(MAKE) check)

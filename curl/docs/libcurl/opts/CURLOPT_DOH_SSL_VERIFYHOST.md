@@ -42,9 +42,10 @@ When CURLOPT_DOH_SSL_VERIFYHOST(3) is 2, the SSL certificate provided by
 the DoH server must indicate that the server name is the same as the server
 name to which you meant to connect to, or the connection fails.
 
-curl considers the DoH server the intended one when the Common Name field or a
-Subject Alternate Name field in the certificate matches the hostname in the
-DoH URL to which you told curl to connect.
+curl considers the DoH server the intended one when a name in the Subject
+Alternate Name field in the certificate matches the hostname in the DoH URL to
+which you told curl to connect. Some TLS backends also support the legacy
+Common Name field.
 
 When the *verify* value is set to 1L it is treated the same as 2L. However
 for consistency with the other *VERIFYHOST* options we suggest use 2 and
@@ -69,6 +70,7 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com");
 
     curl_easy_setopt(curl, CURLOPT_DOH_URL,
@@ -77,7 +79,8 @@ int main(void)
     /* Disable hostname verification of the DoH server */
     curl_easy_setopt(curl, CURLOPT_DOH_SSL_VERIFYHOST, 0L);
 
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
   }
 }
 ~~~

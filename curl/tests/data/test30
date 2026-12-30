@@ -4,16 +4,13 @@
 <keywords>
 HTTP
 HTTP GET
-FAILURE
 </keywords>
 </info>
-# Server-side
 <reply>
 <data>
 </data>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -26,7 +23,6 @@ http://%HOSTIP:%HTTPPORT/want/%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="headers">
 GET /want/%TESTNUMBER HTTP/1.1

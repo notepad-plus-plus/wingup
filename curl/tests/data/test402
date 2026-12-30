@@ -4,11 +4,9 @@
 <keywords>
 FTP
 FTPS
-FAILURE
 </keywords>
 </info>
 
-# Client-side
 <client>
 <features>
 SSL
@@ -24,7 +22,6 @@ FTP SSL required on non-SSL server
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 64

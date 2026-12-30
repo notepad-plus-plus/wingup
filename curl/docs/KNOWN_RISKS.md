@@ -133,7 +133,7 @@ Relying on legacy dependencies is a risk.
 
 curl supports several cryptographic algorithms that are considered weak, like
 DES and MD5. These algorithms are still in use because some protocols and
-transfer options require use of them. For example NTLM or legacy HTTP Digest
+transfer options require use of them. For example legacy HTTP Digest
 authentication.
 
 curl users should consider switching to servers and options that use modern
@@ -144,3 +144,6 @@ and secure algorithms.
 When asking curl or libcurl to automatically decompress data on arrival, there
 is a risk that the size of the output from the decompression process ends up
 many times larger than the input data size.
+
+Since curl 8.20.0, users can mitigate this risk by setting the max filesize
+option that also covers the decompressed size.

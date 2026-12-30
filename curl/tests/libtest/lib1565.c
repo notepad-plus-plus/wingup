@@ -23,8 +23,7 @@
  ***************************************************************************/
 #include "first.h"
 
-#ifdef HAVE_PTHREAD_H
-#include <pthread.h>
+#ifdef HAVE_THREADS_POSIX
 
 #define CONN_NUM                3
 #define TIME_BETWEEN_START_SECS 2
@@ -75,10 +74,14 @@ test_cleanup:
 
   pthread_mutex_lock(&lock);
 
-  if(!t1565_test_failure)
+  if(!t1565_test_failure) {
     t1565_test_failure = result;
+  }
 
   pthread_mutex_unlock(&lock);
+
+  curl_mfprintf(stderr, "thread ended with result=%d\n", (int)result);
+  res_multi_wakeup(testmulti);
 
   return NULL;
 }
@@ -94,8 +97,9 @@ static CURLcode test_lib1565(const char *URL)
   int started_num = 0;
   int finished_num = 0;
   pthread_t tid = 0;
-  bool tid_valid = false;
+  bool tid_valid = FALSE;
   struct CURLMsg *message;
+  bool do_loop = TRUE;
 
   start_test_timing();
 
@@ -107,7 +111,7 @@ static CURLcode test_lib1565(const char *URL)
 
   rc = pthread_create(&tid, NULL, t1565_run_thread, NULL);
   if(!rc)
-    tid_valid = true;
+    tid_valid = TRUE;
   else {
     curl_mfprintf(stderr, "%s:%d Could not create thread, errno %d\n",
                   __FILE__, __LINE__, rc);
@@ -115,7 +119,7 @@ static CURLcode test_lib1565(const char *URL)
     goto test_cleanup;
   }
 
-  while(1) {
+  while(do_loop) {
     multi_perform(testmulti, &still_running);
 
     abort_on_test_timeout();
@@ -130,8 +134,8 @@ static CURLcode test_lib1565(const char *URL)
       }
       else {
         curl_mfprintf(stderr,
-                      "%s:%d Got an unexpected message from curl: %i\n",
-                      __FILE__, __LINE__, message->msg);
+                      "%s:%d Got an unexpected message from curl: %d\n",
+                      __FILE__, __LINE__, (int)message->msg);
         result = TEST_ERR_MAJOR_BAD;
         goto test_cleanup;
       }
@@ -142,7 +146,11 @@ static CURLcode test_lib1565(const char *URL)
     if(CONN_NUM == finished_num)
       break;
 
-    multi_poll(testmulti, NULL, 0, TEST_HANG_TIMEOUT, &num);
+    pthread_mutex_lock(&lock);
+    do_loop = !t1565_test_failure;
+    pthread_mutex_unlock(&lock);
+    if(do_loop)
+      multi_poll(testmulti, NULL, 0, TEST_HANG_TIMEOUT, &num);
 
     abort_on_test_timeout();
 
@@ -179,13 +187,14 @@ static CURLcode test_lib1565(const char *URL)
 
 test_cleanup:
 
+  if(tid_valid)
+    pthread_join(tid, NULL);
+
   pthread_mutex_lock(&lock);
+
   if(!t1565_test_failure)
     t1565_test_failure = result;
   pthread_mutex_unlock(&lock);
-
-  if(tid_valid)
-    pthread_join(tid, NULL);
 
   curl_multi_cleanup(testmulti);
   for(i = 0; i < pending_num; i++)

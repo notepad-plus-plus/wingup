@@ -3,37 +3,30 @@
 <info>
 <keywords>
 TrackMemory
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 </reply>
 
-# Client-side
 <client>
 <features>
 TrackMemory
 IPv6
 </features>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 libtest memory tracking operational
 </name>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <file name="%LOGDIR/memdump">
 MEM easy.c: malloc()
 MEM lib%TESTNUMBER.c: malloc()
 MEM lib%TESTNUMBER.c: free()
-MEM dynbuf.c: realloc()
-MEM dynbuf.c: realloc()
+MEM escape.c: malloc()
 MEM escape.c: free()
 MEM easy.c: free()
 </file>

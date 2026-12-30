@@ -2,17 +2,14 @@
 <testcase>
 <info>
 <keywords>
-FAILURE
 multiple HTTP requests
 </keywords>
 </info>
-# Server-side
 <reply>
 <data>
 </data>
 </reply>
 
-# Client-side
 <client>
 <features>
 Mime
@@ -28,7 +25,6 @@ use curl with multiple request methods
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 2

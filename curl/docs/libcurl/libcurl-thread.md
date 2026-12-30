@@ -13,12 +13,12 @@ Added-in: n/a
 
 # NAME
 
-libcurl-thread - libcurl thread safety
+libcurl-thread - libcurl thread-safety
 
 # Multi-threading with libcurl
 
 libcurl is thread-safe but has no internal thread synchronization. You may have
-to provide your own locking should you meet any of the thread safety exceptions
+to provide your own locking should you meet any of the thread-safety exceptions
 below.
 
 # Handles
@@ -26,6 +26,12 @@ below.
 You must **never** share the same handle in multiple threads. You can pass the
 handles around among threads, but you must never use a single handle from more
 than one thread at any given time.
+
+When curl_version_info(3) does not report CURL_VERSION_THREADSAFE, an easy
+handle that has been used with a multi handle shares internal data with the
+connections of that multi handle, also after curl_multi_remove_handle(3). Do
+not use or clean up the easy handle while another thread uses the multi
+handle.
 
 # Shared objects
 

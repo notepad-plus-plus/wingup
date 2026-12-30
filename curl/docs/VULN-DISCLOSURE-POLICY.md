@@ -12,141 +12,153 @@ project.
 There is no bug bounty and the curl project never offers rewards for reported
 vulnerabilities.
 
-## Publishing Information
+## Information
 
 All known and public curl or libcurl related vulnerabilities are listed on
 [the curl website security page](https://curl.se/docs/security.html).
-
-Security vulnerabilities **should not** be entered in the project's public bug
-tracker.
 
 ## Vulnerability Handling
 
 The typical process for handling a new security vulnerability is as follows.
 
-No information should be made public about a vulnerability until it is
-formally announced at the end of this process. That means, for example, that a
-bug tracker entry must NOT be created to track the issue since that makes the
-issue public and it should not be discussed on any of the project's public
-mailing lists. Messages associated with any commits should not make any
-reference to the security nature of the commit if done prior to the public
-announcement.
+### Report
 
-- The person discovering the issue, the reporter, reports the vulnerability on
-  [HackerOne](https://hackerone.com/curl). Issues filed there reach a handful
-  of selected and trusted people.
+The person discovering the issue, the reporter, reports the vulnerability on
+[HackerOne](https://hackerone.com/curl). Issues filed there reach a handful of
+selected and trusted people.
 
-- Messages that do not relate to the reporting or managing of an undisclosed
-  security vulnerability in curl or libcurl are ignored and no further action
-  is required.
+Alternatively, a reporter may submit the report [directly on
+GitHub](https://github.com/curl/curl/issues) if the severity is deemed less
+than HIGH.
 
-- A person in the security team responds to the original report to acknowledge
-  that a human has seen the report.
+When communicating in the curl project, please explain your issues or
+improvements briefly and clearly in your own human voice. Do not lazily paste
+massive, AI-generated explanations; it is your responsibility to invest a few
+extra minutes into making your message digestible. The maintainers review
+submissions constantly, and clear writing reduces their daily burden and
+friction.
 
-- The security team investigates the report and either rejects it or accepts
-  it. See below for examples of problems that are not considered
-  vulnerabilities.
+The curl project cannot handle vulnerability reports sent to us over email. We
+lose track of the reports. We cannot easily disclose them. Please do not send
+us reports over email.
 
-- If the report is rejected, the team writes to the reporter to explain why.
+Messages on HackerOne that do not relate to the reporting or managing of an
+undisclosed security vulnerability in curl or libcurl are ignored and no
+further action is required.
 
-- If the report is accepted, the team writes to the reporter to let them
-  know it is accepted and that they are working on a fix.
+### Confirming it
 
-- The security team discusses the problem, works out a fix, considers the
-  impact of the problem and suggests a release schedule. This discussion
-  should involve the reporter as much as possible.
+Someone in the security team responds to the original report to acknowledge
+that a human has seen the report.
 
-- The release of the information should be "as soon as possible" and is most
-  often synchronized with an upcoming release that contains the fix. If the
-  reporter, or anyone else involved, thinks the next planned release is too
-  far away, then a separate earlier release should be considered.
+The curl security team investigates the claims in the report and either
+rejects it or accepts it. See below for examples of problems that are not
+considered vulnerabilities.
 
-- Write a security advisory draft about the problem that explains what the
-  problem is, its impact, which versions it affects, solutions or workarounds,
-  when the release is out and make sure to credit all contributors properly.
-  Figure out the CWE (Common Weakness Enumeration) number for the flaw. See
-  [SECURITY-ADVISORY](https://curl.se/dev/advisory.html) for help on creating
-  the advisory.
+If the report is rejected, the team explains why.
 
-- Request a CVE Id for the issue. curl is a CNA (CVE Numbering Authority) and
-  can request its own numbers.
+If the report is confirmed and acknowledged, the team writes to the reporter
+to let them know it is.
 
-- Update the "security advisory" with the CVE number.
+### Low/Medium severity issues are public
 
-- The security team commits the fix in a private branch. The commit message
-  should ideally contain the CVE number. If the severity level of the issue is
-  set to Low or Medium, the fix is allowed to get merged into the master
-  repository via a normal PR - but without mentioning it being a security
-  vulnerability.
+For all reported vulnerabilities with severity LOW or MEDIUM, the reporter is
+asked to instead submit it publicly in the [curl issue
+tracker](https://github.com/curl/curl/issues) on GitHub, or even better as a
+[pull-request](https://github.com/curl/curl/pulls). These issues are then not
+managed any further privately on HackerOne.
 
-- No more than seven days before release, inform
-  [distros@openwall](https://oss-security.openwall.org/wiki/mailing-lists/distros)
-  to prepare them about the upcoming public security vulnerability
-  announcement - attach the advisory draft for information with CVE and
-  current patch. 'distros' does not accept an embargo longer than 7 days and
-  they do not care for Windows-specific flaws.
+If in doubt of the severity, starting out on HackerOne is fine.
 
-- No more than 48 hours before the release, the private branch is merged into
-  the master branch and pushed. Once pushed, the information is accessible to
-  the public and the actual release should follow suit immediately afterwards.
-  The time between the push and the release is used for final tests and
-  reviews.
+Asking the reporter to instead submit the issue on GitHub does not necessarily
+imply that we accept it as a vulnerability, but we might. It might also be a
+plain bug. It should be treated as a "let's continue the conversation over
+there in the public" request.
 
-- The project team creates a release that includes the fix.
+If a reported issue is deemed to be severity HIGH or CRITICAL, it should
+remain on HackerOne to be handled privately until a pending releases can be
+shipped that includes a fix for the problem.
 
-- The project team announces the release and the vulnerability to the world in
-  the same manner we always announce releases. It gets sent to the
-  curl-announce, curl-library and curl-users mailing lists.
+### Fixing
 
-- The security webpage on the website should get the new vulnerability
-  mentioned.
+A vulnerability is a bug. We fix all known bugs. If the report is handled on
+GitHub, the whole world can and is encouraged to participate in the discussion
+and bugfixing. For privately reported vulnerabilities, only the reporter and
+the curl security team can participate in the discussion and fixing.
+
+A fix for the reported vulnerability together with extensive information about
+the problem should be released "as soon as possible" - most often synchronized
+with an upcoming release.
+
+If the reporter, or anyone else involved, thinks the next planned release is
+too far away (and the severity is HIGH or CRITICAL), an earlier release should
+be considered.
+
+If the severity level of the issue is set to LOW or MEDIUM, the fix is worked
+on and merged into the master repository via a normal pull-request.
+
+Vulnerabilities at severity HIGH or CRITICAL get fixed and worked on in a
+private branch to reduce the impact and risk for existing users. Only the
+reported and the curl security team can access this.
+
+### Documenting
+
+Write a security advisory draft about the problem that explains what the
+problem is, its impact, which versions it affects, solutions or workarounds,
+when the release is out and make sure to credit all contributors properly.
+Figure out the CWE (Common Weakness Enumeration) number for the flaw. See
+[SECURITY-ADVISORY](https://curl.se/dev/advisory.html) for help on creating
+the advisory.
+
+Request a CVE Id for the issue. curl is a CNA (CVE Numbering Authority) and
+can request its own numbers.
+
+Update the "security advisory" with the CVE number.
+
+### Release preparations
+
+No more than seven days before release, inform
+[distros@openwall](https://oss-security.openwall.org/wiki/mailing-lists/distros)
+to prepare them about the upcoming public security vulnerability
+announcement - attach the advisory draft for information with CVE and current
+patch. 'distros' does not accept an embargo longer than 7 days and they do not
+care for Windows-specific flaws.
+
+No more than 48 hours before the release, the private branch is merged into
+the master branch and pushed (if one was used). Once pushed, the information
+is accessible to the public and the actual release should follow suit
+immediately afterwards. The time between the push and the release is used for
+final tests and reviews.
+
+### Release
+
+The project team creates a release that includes the fix.
+
+The project team announces the release and the vulnerability to the world in
+the same manner we always announce releases. It gets sent to the
+curl-announce, curl-library and curl-users mailing lists.
+
+The security webpage on the website should get the new vulnerability
+mentioned.
 
 ## security (at curl dot se)
 
-This is a private mailing list for discussions on and about curl security
-issues.
+This is a private mailing list to reach the curl security team. It shall not
+be used for vulnerability reporting.
 
-Who is on this list? There are a couple of criteria you must meet, and then we
-might ask you to join the list or you can ask to join it. It really is not a
-formal process. We only require that you have a long-term presence in the curl
-project and you have shown an understanding for the project and its way of
-working. You must have been around for a good while and you should have no
-plans of vanishing in the near future.
-
-We do not make the list of participants public mostly because it tends to vary
-somewhat over time and a list somewhere only risks getting outdated.
-
-## Publishing Security Advisories
-
-1. Write up the security advisory, using markdown syntax. Use the same
-   subtitles as last time to maintain consistency.
-
-2. Name the advisory file after the allocated CVE id.
-
-3. Add a line on the top of the array in `curl-www/docs/vuln.pm`.
-
-4. Put the new advisory markdown file in the `curl-www/docs/` directory. Add it
-   to the git repository.
-
-5. Run `make` in your local web checkout and verify that things look fine.
-
-6. On security advisory release day, push the changes on the curl-www
-   repository's remote master branch.
+We do not make the list of list participants public mostly because it tends to
+vary somewhat over time and a list somewhere only risks getting outdated.
 
 ## Disclose the report
 
-Request the issue to be disclosed. If there are sensitive details present in
-the report and discussion, those should be redacted from the disclosure. The
-default policy is to disclose as much as possible as soon as the vulnerability
-has been published.
-
-*All* reports submitted to the project, valid or not, should be disclosed and
-made public.
+For transparency and in the spirit of complete openness, *all* vulnerability
+reports submitted to the project, valid or not, are disclosed and made public
+once they have been handled.
 
 # Severity levels
 
 The curl project's security team rates security problems using four severity
-levels depending how serious we consider the problem to be. We use **Low**,
+levels depending on how serious we consider the problem to be. We use **Low**,
 **Medium**, **High** and **Critical**. We refrain from using numerical scoring
 of vulnerabilities.
 
@@ -199,6 +211,29 @@ and requirements and can be exploited easily using most curl configurations.
 
 This is an incomplete list of issues that are not considered vulnerabilities.
 
+## On malicious servers
+
+When a vulnerability triggers only because of a malicious server or proxy
+being present, the vulnerability must be *worse* than what damage such an
+attacker can already do to be considered.
+
+Malicious servers can already cause considerable harm, denial of service and
+worse scenarios without having to trigger any special code paths. For example
+by stalling, being terribly slow, sending fake results or by delivering
+enormous amounts of data unexpectedly.
+
+## We assume tests
+
+Issues that are *likely* to be detected by basic testing are not
+vulnerabilities. Users who do not test cannot be expected to have secure
+setups to begin with.
+
+## We assume intelligent life forms
+
+Grossly overcomplicated and *stupid* sequences that are dreamed up by an LLM
+are not vulnerabilities. They must be at least reasonably likely to hurt
+existing users.
+
 ## Small memory leaks
 
 We do not consider a small memory leak a security problem; even if the amount
@@ -218,9 +253,11 @@ problem. There are already several benign and likely reasons for transfers to
 stall and never end, so applications that cannot deal with never-ending
 transfers already need to have counter-measures established.
 
-Well known attacks, like [Slowloris](https://en.wikipedia.org/wiki/Slowloris_(cyber_attack)), that send partial
-requests are usually not considered a flaw. If the problem avoids the regular counter-measures when it causes a never-
-ending transfer, it might be a security problem.
+Well-known attacks, like
+[Slowloris](https://en.wikipedia.org/wiki/Slowloris_(cyber_attack)), that send
+partial requests are usually not considered a flaw. If the problem bypasses
+the regular counter-measures and it causes a never-ending transfer, it might
+be a security problem.
 
 ## Not practically possible
 
@@ -248,11 +285,19 @@ already do much worse harm and the problem is not really in curl.
 ## Debug & Experiments
 
 Vulnerabilities in features which are off by default (in the build) and
-documented as experimental, or exist only in debug mode, are not eligible for a
-reward and we do not consider them security problems.
+documented as experimental, or exist only in debug mode, are not considered
+security problems.
 
 The same applies to scripts and software which are not installed by default
 through the make install rule.
+
+## Test code
+
+curl has an extensive test suite with lots of code written specifically to
+exercise and verify curl, libcurl and specific internal functions. The test
+code and its associated test servers are *not* intended for production use.
+They are not secure, you should not assume otherwise and must not report about
+security problems in those.
 
 ## URL inconsistencies
 
@@ -312,13 +357,8 @@ download using a display method that minimizes risks.
 
 If a malicious server can trigger a NULL dereference in curl or otherwise
 cause curl to crash (and nothing worse), chances are big that we do not
-consider that a security problem.
-
-Malicious servers can already cause considerable harm and denial of service
-like scenarios without having to trigger such code paths. For example by
-stalling, being terribly slow or by delivering enormous amounts of data.
-Additionally, applications are expected to handle "normal" crashes without
-that being the end of the world.
+consider that a security problem. Additionally, applications are expected to
+handle "normal" crashes without that being the end of the world.
 
 There need to be more and special circumstances to treat such problems as
 security issues.
@@ -338,7 +378,7 @@ A *legacy dependency* is here defined as:
 - there are modern versions of equivalent or better functionality offered and
   in common use
 
-## weak algorithms required for functionality
+## Weak algorithms required for functionality
 
 curl supports several algorithms that are considered weak, like DES and MD5.
 These algorithms are still not curl security vulnerabilities or security
@@ -362,6 +402,26 @@ to curl.
 For example, a user might pass in a username that looks like
 `Mr[CR][LF]Smith`. It may cause some minor havoc in the protocol handling,
 depending on what protocol is used.
+
+## Non-released code
+
+Only curl releases are ever considered *secure*. Between releases, we are
+under development and then we may have code present in the git repository that
+is insecure, but without those flaws being considered as vulnerabilities.
+Another reason we strongly suggest you only use curl release versions in
+production.
+
+Unreleased code may also contain fixes to problems that were present in the
+most recent release.
+
+## Old releases
+
+Prioritize vulnerabilities reproducible on the latest release and the current
+`master` branch; older issues have likely been remediated.
+
+Low or Medium severity vulnerability reports restricted to releases older than
+three years are out of scope and are closed without action. We do not have
+bandwidth to also manage lost causes.
 
 # curl major incident response
 
@@ -413,7 +473,8 @@ roles:
 * **incident lead** - Coordinates technical efforts
 * **communication lead** - Single point of public contact
 
-It is likely that our [BDFL](https://en.wikipedia.org/wiki/Benevolent_dictator_for_life) occupies
+It is likely that our
+[BDFL](https://en.wikipedia.org/wiki/Benevolent_dictator_for_life) occupies
 one of these roles, though this plan does not depend on it.
 
 A declaration may also contain more detailed information but as we honor
@@ -422,8 +483,8 @@ contain a brief notification that a **major incident** is occurring.
 
 ## Major incident ongoing
 
-During the incident - all press, media, legal or commercial entities should contact
-communication leader (security@curl.se).
+During the incident - all press, media, legal or commercial entities should
+contact communication lead (security@curl.se).
 
 Existing **curl-security** team internal communication channels are used
 for all internal communication.
@@ -431,9 +492,9 @@ for all internal communication.
 Existing vulnerability disclosure process are followed for any embargoes
 and fixes.
 
-Where possible, public communication are provided:
-* regular communication from communication leader (for example daily update)
-* asynchronous communication from incident leader
+Where possible, public communications are provided:
+* regular communication from communication lead (for example daily update)
+* asynchronous communication from incident lead
 
 * Delivered to the aforementioned curl communication channels.
 

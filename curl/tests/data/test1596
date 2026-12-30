@@ -7,10 +7,10 @@ HTTP GET
 HTTP replaced headers
 CURLOPT_TIMECONDITION
 If-Modified-Since
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data nocheck="yes">
 HTTP/1.1 429 Too Many Requests
@@ -20,7 +20,6 @@ Retry-After: Wed, 31 Dec 2138 02:26:59 GMT
 
 </data>
 </reply>
-# Client-side
 <client>
 <server>
 http

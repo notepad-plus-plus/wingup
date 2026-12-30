@@ -8,7 +8,6 @@ LIST
 netrc
 </keywords>
 </info>
-# Server-side
 <reply>
 <data mode="text">
 total 20
@@ -25,13 +24,12 @@ dr-xr-xr-x   5 0        1            512 Oct  1  1997 usr
 </data>
 </reply>
 
-# Client-side
 <client>
 <server>
 ftp
 </server>
 <name>
-FTP (optional .netrc with 'default' override; no user/pass) dir list PASV
+FTP optional .netrc with 'default' override; no user/pass, dir list
 </name>
 <command>
 --netrc-optional --netrc-file %LOGDIR/netrc%TESTNUMBER ftp://%HOSTIP:%FTPPORT/
@@ -44,7 +42,6 @@ machine %HOSTIP login user2 password passwd2
 </file>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="yes">
 USER userdef
@@ -53,7 +50,6 @@ PWD
 EPSV
 TYPE A
 LIST
-QUIT
 </protocol>
 </verify>
 </testcase>

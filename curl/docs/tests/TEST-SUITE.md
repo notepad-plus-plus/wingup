@@ -22,14 +22,14 @@ To run the tests faster, pass the -j (parallelism) flag:
 
     make test TFLAGS="-j10"
 
-"make test" builds the test suite support code and invokes the 'runtests.pl'
+`make test` builds the test suite support code and invokes the `runtests.pl`
 perl script to run all the tests. The value of `TFLAGS` is passed directly
-to 'runtests.pl'.
+to `runtests.pl`.
 
 When you run tests via make, the flags `-a` and `-s` are passed, meaning to
 continue running tests even after one fails, and to emit short output.
 
-If you would like to not use those flags, you can run 'runtests.pl'
+If you would like to not use those flags, you can run `runtests.pl`
 directly. You must `chdir` into the tests directory, then you can run it
 like so:
 
@@ -37,10 +37,8 @@ like so:
 
 You must have run `make test` at least once first to build the support code.
 
-To see what flags are available for runtests.pl, and what output it emits,
-run:
-
-    man ./docs/runtests.1
+To see what flags are available for `runtests.pl`, and what output it emits,
+see `docs/runtests.md`.
 
 After a test fails, examine the tests/log directory for stdout, stderr, and
 output from the servers used in the test.
@@ -48,29 +46,12 @@ output from the servers used in the test.
 ## Requires to run
 
 - `perl` (and a Unix-style shell)
-- `python` (and a Unix-style shell, for SMB and TELNET tests)
-- `python-impacket` (for SMB tests)
+- `python` (and a Unix-style shell, for TELNET tests)
 - `diff` (when a test fails, a diff is shown)
 - `stunnel` (for HTTPS and FTPS tests)
 - `openssl` (the command line tool, for generating test server certificates)
 - `openssh` or `SunSSH` (for SCP and SFTP tests)
 - `nghttpx` (for HTTP/2 and HTTP/3 tests)
-
-### Installation of impacket
-
-The Python-based test servers support Python 3.
-
-Please install python-impacket in the correct Python environment. You can
-use pip or your OS' package manager to install 'impacket'.
-
-On Debian/Ubuntu the package name is 'python3-impacket'
-
-On FreeBSD the package name is 'py311-impacket'
-
-On any system where pip is available: 'python3 -m pip install impacket'
-
-You may also need to manually install the Python package 'six' as that may
-be a missing requirement for impacket.
 
 ## Event-based
 
@@ -86,7 +67,7 @@ the socket_action API. Transfers done this way should work exactly the same
 as with the non-event based API.
 
 To be able to use `--test-event` together with `--parallel`, curl requires
-*libuv* to be present and enabled in the build: `configure --enable-libuv`
+*libuv* to be present and enabled in the build: `configure --with-libuv`
 
 ## Duplicated handles
 
@@ -138,7 +119,7 @@ set to identify the IP address and port number of the DNS server to use.
   host information
 
 - curl built to use `getaddrinfo()` for resolving *and* is built with c-ares
-  1.26.0 or later, gets a special work-around. In such builds, when the
+  1.26.0 or later, gets a special workaround. In such builds, when the
   environment variable is set, curl instead invokes a getaddrinfo wrapper
   that emulates the function and acknowledges the DNS server environment
   variable. This way, the getaddrinfo-using code paths in curl are verified,
@@ -189,6 +170,9 @@ successive run. This tests the out of memory error handling code to ensure
 that memory leaks do not occur even in those situations. It can help to
 compile curl with `CPPFLAGS=-DMEMDEBUG_LOG_SYNC` when using this option, to
 ensure that the memory log file is properly written even if curl crashes.
+
+If a specific test takes a long time to run in memory test mode, you can
+disable it individually by adding `!torture` to its `<features>` section.
 
 ### Debug
 
@@ -272,6 +256,7 @@ up. Subsets of tests can now be selected by passing keywords to the
 runtests.pl script via the make `TFLAGS` variable.
 
 New tests are added by finding a free number in `tests/data/Makefile.am`.
+The script `scripts/testnum` automates this search for you.
 
 ## Write tests
 
@@ -305,7 +290,7 @@ make a new libcurl test that is where you add your code.
 
 ### unit tests
 
-Unit tests are placed in `tests/unit`. There is a tests/unit/README
+Unit tests are placed in `tests/unit`. There is a tests/unit/README.md
 describing the specific set of checks and macros that may be used when
 writing tests that verify behaviors of specific individual functions.
 

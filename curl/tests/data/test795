@@ -5,9 +5,9 @@
 HTTP
 IMAP
 followlocation
+--resolve
 </keywords>
 </info>
-# Server-side
 <reply>
 <servercmd>
 AUTH PLAIN
@@ -40,7 +40,6 @@ Connection: close
 </datacheck>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -54,7 +53,6 @@ http://@%HOSTIP:%HTTPPORT/page/%TESTNUMBER -u user:secret --location --proto-red
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="yes">
 GET /page/%TESTNUMBER HTTP/1.1
@@ -64,7 +62,7 @@ User-Agent: curl/%VERSION
 Accept: */*
 
 B001 CAPABILITY
-B002 AUTHENTICATE PLAIN AHYA
+B002 AUTHENTICATE PLAIN %b64[%00v%00]b64%
 B003 LIST "%TESTNUMBER0002" *
 B004 LOGOUT
 </protocol>

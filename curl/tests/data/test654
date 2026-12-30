@@ -5,10 +5,10 @@
 HTTP
 HTTP POST
 HTTP MIME POST
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data crlf="headers">
 HTTP/1.1 200 OK
@@ -37,7 +37,6 @@ hello
 </datacheck>
 </reply>
 
-# Client-side
 <client>
 <features>
 Mime
@@ -45,10 +44,6 @@ Mime
 <server>
 http
 </server>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 HTTP duplicate easy handle with mime data
@@ -61,7 +56,6 @@ This is data from a file
 </file>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <strippart>
 s/^--------------------------[A-Za-z0-9]*/------------------------------/

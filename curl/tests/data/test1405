@@ -9,7 +9,6 @@ pre-quote
 --libcurl
 </keywords>
 </info>
-# Server-side
 <reply>
 <data>
 data
@@ -25,7 +24,6 @@ REPLY FAIL 500 this might not be a failure!
 </servercmd>
 </reply>
 
-# Client-side
 <client>
 <features>
 --libcurl
@@ -44,7 +42,6 @@ ftp://%HOSTIP:%FTPPORT/%TESTNUMBER -Q "NOOP 1" -Q "+NOOP 2" -Q "-NOOP 3" -Q "*FA
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="yes">
 USER anonymous
@@ -60,16 +57,15 @@ FAIL HARD
 SIZE %TESTNUMBER
 RETR %TESTNUMBER
 NOOP 3
-QUIT
 </protocol>
 <stripfile>
 # CURLOPT_USERAGENT and CURLOPT_MAXREDIRS requires HTTP protocol
 # CURLOPT_INTERLEAVEDATA requires RTSP (HTTP) protocol
-# support, IOW depends on configuration - just ignore these.
+# support, IOW depends on configuration - ignore these.
 $_ = '' if /CURLOPT_USERAGENT/
 $_ = '' if /CURLOPT_MAXREDIRS/
 # CURLOPT_SSL_VERIFYPEER, SSH_KNOWNHOSTS and HTTP_VERSION vary with
-# configurations - just ignore them
+# configurations - ignore them
 $_ = '' if /CURLOPT_SSL_VERIFYPEER/
 $_ = '' if /CURLOPT_SSH_KNOWNHOSTS/
 $_ = '' if /CURLOPT_HTTP_VERSION/

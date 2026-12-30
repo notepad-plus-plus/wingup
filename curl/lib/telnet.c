@@ -53,12 +53,13 @@
 #include "curl_trc.h"
 #include "progress.h"
 #include "arpa_telnet.h"
+#include "connect.h"
 #include "select.h"
 #include "curlx/strparse.h"
 
 #define SUBBUFSIZE 512
 
-#define CURL_SB_CLEAR(x) x->subpointer = (x)->subbuffer
+#define CURL_SB_CLEAR(x) (x)->subpointer = (x)->subbuffer
 #define CURL_SB_TERM(x)            \
   do {                             \
     (x)->subend = (x)->subpointer; \
@@ -74,8 +75,8 @@
 #define CURL_SB_LEN(x) ((x)->subend - (x)->subpointer)
 
 /* For posterity:
-#define  CURL_SB_PEEK(x) ((*x->subpointer)&0xff)
-#define  CURL_SB_EOF(x) (x->subpointer >= x->subend) */
+#define CURL_SB_PEEK(x) (*(x)->subpointer & 0xff)
+#define CURL_SB_EOF(x)  ((x)->subpointer >= (x)->subend) */
 
 /* For negotiation compliant to RFC 1143 */
 #define CURL_NO          0
@@ -166,7 +167,7 @@ static void printoption(struct Curl_easy *data,
 }
 #endif /* !CURLVERBOSE */
 
-static void telnet_easy_dtor(void *key, size_t klen, void *entry)
+static void telnet_easy_dtor(const void *key, size_t klen, void *entry)
 {
   struct TELNET *tn = entry;
   (void)key;
@@ -195,20 +196,15 @@ static CURLcode init_telnet(struct Curl_easy *data)
   tn->us_preferred[CURL_TELOPT_SGA] = CURL_YES;
   tn->him_preferred[CURL_TELOPT_SGA] = CURL_YES;
 
-  /* To be compliant with previous releases of libcurl
-     we enable this option by default. This behavior
-         can be changed thanks to the "BINARY" option in
-         CURLOPT_TELNETOPTIONS
-  */
+  /* To be compliant with previous releases of libcurl we enable this option
+     by default. This behavior can be changed with the "BINARY" option in
+     CURLOPT_TELNETOPTIONS */
   tn->us_preferred[CURL_TELOPT_BINARY] = CURL_YES;
   tn->him_preferred[CURL_TELOPT_BINARY] = CURL_YES;
 
-  /* We must allow the server to echo what we sent
-         but it is not necessary to request the server
-         to do so (it might forces the server to close
-         the connection). Hence, we ignore ECHO in the
-         negotiate function
-  */
+  /* We must allow the server to echo what we sent but it is not necessary
+     to request the server to do so (it might force the server to close
+     the connection). Hence, we ignore ECHO in the negotiate function */
   tn->him_preferred[CURL_TELOPT_ECHO] = CURL_YES;
 
   /* Set the subnegotiation fields to send information after negotiation
@@ -216,12 +212,11 @@ static CURLcode init_telnet(struct Curl_easy *data)
 
      Default values are (0,0) initialized by calloc.
      According to the RFC1013 it is valid:
-     A value equal to zero is acceptable for the width (or height),
-         and means that no character width (or height) is being sent.
-         In this case, the width (or height) that will be assumed by the
-         Telnet server is operating system specific (it will probably be
-         based upon the terminal type information that may have been sent
-         using the TERMINAL TYPE Telnet option). */
+     A value equal to zero is acceptable for the width (or height), and means
+     that no character width (or height) is being sent. In this case, the width
+     (or height) that will be assumed by the Telnet server is operating system
+     specific (it will probably be based upon the terminal type information
+     that may have been sent using the TERMINAL TYPE Telnet option). */
   tn->subnegotiation[CURL_TELOPT_NAWS] = CURL_YES;
 
   return Curl_meta_set(data, CURL_META_TELNET_EASY, tn, telnet_easy_dtor);
@@ -230,18 +225,16 @@ static CURLcode init_telnet(struct Curl_easy *data)
 static void send_negotiation(struct Curl_easy *data, int cmd, int option)
 {
   unsigned char buf[3];
-  ssize_t bytes_written;
-  struct connectdata *conn = data->conn;
+  size_t nwritten;
+  CURLcode result;
 
   buf[0] = CURL_IAC;
   buf[1] = (unsigned char)cmd;
   buf[2] = (unsigned char)option;
 
-  bytes_written = swrite(conn->sock[FIRSTSOCKET], buf, 3);
-  if(bytes_written < 0) {
-    int err = SOCKERRNO;
-    failf(data, "Sending data failed (%d)", err);
-  }
+  result = Curl_xfer_send(data, buf, 3, FALSE, &nwritten);
+  if(result)
+    failf(data, "Sending data failed: %s", curl_easy_strerror(result));
 
   printoption(data, "SENT", cmd, option);
 }
@@ -645,12 +638,18 @@ static CURLcode send_telnet_data(struct Curl_easy *data,
   while(!result && total_written < outlen) {
     /* Make sure socket is writable to avoid EWOULDBLOCK condition */
     struct pollfd pfd[1];
-    pfd[0].fd = conn->sock[FIRSTSOCKET];
+    timediff_t timeout_ms = Curl_timeleft_ms(data);
+    pfd[0].fd = conn->chain.sock;
     pfd[0].events = POLLOUT;
-    switch(Curl_poll(pfd, 1, -1)) {
+    if(timeout_ms < 0)
+      return CURLE_OPERATION_TIMEDOUT;
+    /* 0 means no timeout configured; pass -1 to poll for infinite wait */
+    switch(Curl_poll(pfd, 1, timeout_ms ? timeout_ms : -1)) {
     case -1:                    /* error, abort writing */
-    case 0:                     /* timeout (will never happen) */
       result = CURLE_SEND_ERROR;
+      break;
+    case 0:                     /* timeout */
+      result = CURLE_OPERATION_TIMEDOUT;
       break;
     default:                    /* write! */
       bytes_written = 0;
@@ -672,11 +671,10 @@ static CURLcode send_telnet_data(struct Curl_easy *data,
 static void sendsuboption(struct Curl_easy *data,
                           struct TELNET *tn, int option)
 {
-  ssize_t bytes_written;
-  int err;
+  size_t nwritten;
   unsigned short x, y;
   const unsigned char *uc1, *uc2;
-  struct connectdata *conn = data->conn;
+  CURLcode result;
 
   switch(option) {
   case CURL_TELOPT_NAWS:
@@ -705,20 +703,16 @@ static void sendsuboption(struct Curl_easy *data,
              CURL_SB_LEN(tn) - 2);
 
     /* we send the header of the suboption... */
-    bytes_written = swrite(conn->sock[FIRSTSOCKET], tn->subbuffer, 3);
-    if(bytes_written < 0) {
-      err = SOCKERRNO;
-      failf(data, "Sending data failed (%d)", err);
-    }
+    result = Curl_xfer_send(data, tn->subbuffer, 3, FALSE, &nwritten);
+    if(result)
+      failf(data, "Sending data failed: %s", curl_easy_strerror(result));
     /* ... then the window size with the send_telnet_data() function
        to deal with 0xFF cases ... */
     send_telnet_data(data, tn, (const char *)tn->subbuffer + 3, 4);
     /* ... and the footer */
-    bytes_written = swrite(conn->sock[FIRSTSOCKET], tn->subbuffer + 7, 2);
-    if(bytes_written < 0) {
-      err = SOCKERRNO;
-      failf(data, "Sending data failed (%d)", err);
-    }
+    result = Curl_xfer_send(data, tn->subbuffer + 7, 2, FALSE, &nwritten);
+    if(result)
+      failf(data, "Sending data failed: %s", curl_easy_strerror(result));
     break;
   }
 }
@@ -773,7 +767,7 @@ static void rec_do(struct Curl_easy *data, struct TELNET *tn, int option)
       break;
     case CURL_OPPOSITE:
       tn->us[option] = CURL_WANTNO;
-      tn->himq[option] = CURL_EMPTY;
+      tn->usq[option] = CURL_EMPTY;
       send_negotiation(data, CURL_WONT, option);
       break;
     }
@@ -834,37 +828,40 @@ static bool str_is_nonascii(const char *str)
 static CURLcode check_telnet_options(struct Curl_easy *data,
                                      struct TELNET *tn)
 {
-  struct curl_slist *head;
-  struct curl_slist *beg;
+  struct curl_slist *tvars = NULL;
   CURLcode result = CURLE_OK;
+  size_t i;
 
   /* Add the username as an environment variable if it
      was given on the command line */
-  if(data->state.aptr.user) {
+  if(data->state.creds) {
     char buffer[256];
-    if(str_is_nonascii(data->conn->user)) {
+    if(str_is_nonascii(Curl_creds_user(data->conn->creds))) {
       DEBUGF(infof(data, "set a non ASCII username in telnet"));
       return CURLE_BAD_FUNCTION_ARGUMENT;
     }
-    curl_msnprintf(buffer, sizeof(buffer), "USER,%s", data->conn->user);
-    beg = curl_slist_append(tn->telnet_vars, buffer);
-    if(!beg) {
+    curl_msnprintf(buffer, sizeof(buffer), "USER,%s",
+                   Curl_creds_user(data->conn->creds));
+    tvars = curl_slist_append(tn->telnet_vars, buffer);
+    if(!tvars) {
       curl_slist_free_all(tn->telnet_vars);
       tn->telnet_vars = NULL;
       return CURLE_OUT_OF_MEMORY;
     }
-    tn->telnet_vars = beg;
+    tn->telnet_vars = tvars;
     tn->us_preferred[CURL_TELOPT_NEW_ENVIRON] = CURL_YES;
   }
 
-  for(head = data->set.telnet_options; head && !result; head = head->next) {
-    size_t olen;
-    const char *option = head->data;
-    const char *arg;
-    const char *sep = strchr(option, '=');
+  for(i = 0; i < Curl_frzn_strs_count(data->set.a.telnet_options); ++i) {
+    const char *option = Curl_frzn_strs_get_str(data->set.a.telnet_options, i);
+    const char *sep;
+
+    if(!option)
+      continue;
+    sep = strchr(option, '=');
     if(sep) {
-      olen = sep - option;
-      arg = ++sep;
+      size_t olen = sep - option;
+      const char *arg = ++sep;
       if(str_is_nonascii(arg))
         continue;
       switch(olen) {
@@ -891,12 +888,12 @@ static CURLcode check_telnet_options(struct Curl_easy *data,
       case 7:
         /* Environment variable */
         if(curl_strnequal(option, "NEW_ENV", 7)) {
-          beg = curl_slist_append(tn->telnet_vars, arg);
-          if(!beg) {
+          tvars = curl_slist_append(tn->telnet_vars, arg);
+          if(!tvars) {
             result = CURLE_OUT_OF_MEMORY;
             break;
           }
-          tn->telnet_vars = beg;
+          tn->telnet_vars = tvars;
           tn->us_preferred[CURL_TELOPT_NEW_ENVIRON] = CURL_YES;
         }
         else
@@ -912,7 +909,7 @@ static CURLcode check_telnet_options(struct Curl_easy *data,
           if(curlx_str_number(&p, &x, 0xffff) ||
              curlx_str_single(&p, 'x') ||
              curlx_str_number(&p, &y, 0xffff)) {
-            failf(data, "Syntax error in telnet option: %s", head->data);
+            failf(data, "Syntax error in telnet option: %s", option);
             result = CURLE_SETOPT_OPTION_SYNTAX;
           }
           else {
@@ -940,13 +937,13 @@ static CURLcode check_telnet_options(struct Curl_easy *data,
           result = CURLE_UNKNOWN_OPTION;
         break;
       default:
-        failf(data, "Unknown telnet option %s", head->data);
+        failf(data, "Unknown telnet option %s", option);
         result = CURLE_UNKNOWN_OPTION;
         break;
       }
     }
     else {
-      failf(data, "Syntax error in telnet option: %s", head->data);
+      failf(data, "Syntax error in telnet option: %s", option);
       result = CURLE_SETOPT_OPTION_SYNTAX;
     }
   }
@@ -977,10 +974,9 @@ static CURLcode suboption(struct Curl_easy *data, struct TELNET *tn)
 {
   struct curl_slist *v;
   unsigned char temp[2048];
-  ssize_t bytes_written;
+  size_t nwritten;
   size_t len;
-  int err;
-  struct connectdata *conn = data->conn;
+  CURLcode result = CURLE_OK;
 
   if(!CURL_SB_LEN(tn)) /* ignore empty suboption */
     return CURLE_OK;
@@ -992,19 +988,17 @@ static CURLcode suboption(struct Curl_easy *data, struct TELNET *tn)
     if(bad_option(tn->subopt_ttype))
       return CURLE_BAD_FUNCTION_ARGUMENT;
     if(strlen(tn->subopt_ttype) > 1000) {
-      failf(data, "Tool long telnet TTYPE");
+      failf(data, "Too long telnet TTYPE");
       return CURLE_SEND_ERROR;
     }
     len = curl_msnprintf((char *)temp, sizeof(temp), "%c%c%c%c%s%c%c",
                          CURL_IAC, CURL_SB, CURL_TELOPT_TTYPE,
                          CURL_TELQUAL_IS, tn->subopt_ttype, CURL_IAC,
                          CURL_SE);
-    bytes_written = swrite(conn->sock[FIRSTSOCKET], temp, len);
-
-    if(bytes_written < 0) {
-      err = SOCKERRNO;
-      failf(data, "Sending data failed (%d)", err);
-      return CURLE_SEND_ERROR;
+    result = Curl_xfer_send(data, temp, len, FALSE, &nwritten);
+    if(result) {
+      failf(data, "Sending data failed: %s", curl_easy_strerror(result));
+      return result;
     }
     printsub(data, '>', &temp[2], len-2);
     break;
@@ -1012,18 +1006,17 @@ static CURLcode suboption(struct Curl_easy *data, struct TELNET *tn)
     if(bad_option(tn->subopt_xdisploc))
       return CURLE_BAD_FUNCTION_ARGUMENT;
     if(strlen(tn->subopt_xdisploc) > 1000) {
-      failf(data, "Tool long telnet XDISPLOC");
+      failf(data, "Too long telnet XDISPLOC");
       return CURLE_SEND_ERROR;
     }
     len = curl_msnprintf((char *)temp, sizeof(temp), "%c%c%c%c%s%c%c",
                          CURL_IAC, CURL_SB, CURL_TELOPT_XDISPLOC,
                          CURL_TELQUAL_IS, tn->subopt_xdisploc, CURL_IAC,
                          CURL_SE);
-    bytes_written = swrite(conn->sock[FIRSTSOCKET], temp, len);
-    if(bytes_written < 0) {
-      err = SOCKERRNO;
-      failf(data, "Sending data failed (%d)", err);
-      return CURLE_SEND_ERROR;
+    result = Curl_xfer_send(data, temp, len, FALSE, &nwritten);
+    if(result) {
+      failf(data, "Sending data failed: %s", curl_easy_strerror(result));
+      return result;
     }
     printsub(data, '>', &temp[2], len - 2);
     break;
@@ -1036,7 +1029,7 @@ static CURLcode suboption(struct Curl_easy *data, struct TELNET *tn)
       if(bad_option(v->data))
         return CURLE_BAD_FUNCTION_ARGUMENT;
       /* Add the variable if it fits */
-      if(len + tmplen < (int)sizeof(temp) - 6) {
+      if(len + tmplen < sizeof(temp) - 6) {
         const char *s = strchr(v->data, ',');
         if(!s)
           len += curl_msnprintf((char *)&temp[len], sizeof(temp) - len,
@@ -1052,10 +1045,10 @@ static CURLcode suboption(struct Curl_easy *data, struct TELNET *tn)
     curl_msnprintf((char *)&temp[len], sizeof(temp) - len,
                    "%c%c", CURL_IAC, CURL_SE);
     len += 2;
-    bytes_written = swrite(conn->sock[FIRSTSOCKET], temp, len);
-    if(bytes_written < 0) {
-      err = SOCKERRNO;
-      failf(data, "Sending data failed (%d)", err);
+    result = Curl_xfer_send(data, temp, len, FALSE, &nwritten);
+    if(result) {
+      failf(data, "Sending data failed: %s", curl_easy_strerror(result));
+      return result;
     }
     printsub(data, '>', &temp[2], len - 2);
     break;
@@ -1230,7 +1223,7 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
 {
   CURLcode result;
   struct connectdata *conn = data->conn;
-  curl_socket_t sockfd = conn->sock[FIRSTSOCKET];
+  curl_socket_t sockfd = conn->chain.sock;
 #ifdef USE_WINSOCK
   WSAEVENT event_handle;
   WSANETWORKEVENTS events;
@@ -1239,7 +1232,6 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
   DWORD obj_count;
   DWORD wait_timeout;
   DWORD readfile_read;
-  int err;
 #else
   timediff_t interval_ms;
   struct pollfd pfd[2];
@@ -1266,9 +1258,9 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
 
 #ifdef USE_WINSOCK
   /* We want to wait for both stdin and the socket. Since
-  ** the select() function in Winsock only works on sockets
-  ** we have to use the WaitForMultipleObjects() call.
-  */
+   * the select() function in Winsock only works on sockets
+   * we have to use the WaitForMultipleObjects() call.
+   */
 
   /* First, create a sockets event object */
   event_handle = WSACreateEvent();
@@ -1278,12 +1270,12 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
   }
 
   /* Tell Winsock what events we want to listen to */
-  if(WSAEventSelect(sockfd, event_handle, FD_READ | FD_CLOSE) != 0) {
+  if(WSAEventSelect(sockfd, event_handle, FD_READ | FD_CLOSE)) {
     WSACloseEvent(event_handle);
     return CURLE_RECV_ERROR;
   }
 
-  /* The get the Windows file handle for stdin */
+  /* Then get the Windows file handle for stdin */
   stdin_handle = GetStdHandle(STD_INPUT_HANDLE);
 
   /* Create the list of objects to wait for */
@@ -1317,8 +1309,9 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
           /* read from user-supplied method */
           n = data->state.fread_func(buffer, 1, buf_size, data->state.in);
           if(n == CURL_READFUNC_ABORT) {
+            failf(data, "operation aborted by callback");
             keepon = FALSE;
-            result = CURLE_READ_ERROR;
+            result = CURLE_ABORTED_BY_CALLBACK;
             break;
           }
 
@@ -1377,9 +1370,9 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
     case WAIT_OBJECT_0: {
       events.lNetworkEvents = 0;
       if(WSAEnumNetworkEvents(sockfd, event_handle, &events) != 0) {
-        err = SOCKERRNO;
-        if(err != SOCKEINPROGRESS) {
-          infof(data, "WSAEnumNetworkEvents failed (%d)", err);
+        int sockerr = SOCKERRNO;
+        if(sockerr != SOCKEINPROGRESS) {
+          infof(data, "WSAEnumNetworkEvents failed (%d)", sockerr);
           keepon = FALSE;
           result = CURLE_READ_ERROR;
         }
@@ -1425,13 +1418,10 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
     }
     } /* switch */
 
-    if(data->set.timeout) {
-      if(curlx_ptimediff_ms(Curl_pgrs_now(data), &conn->created) >=
-         data->set.timeout) {
-        failf(data, "Time-out");
-        result = CURLE_OPERATION_TIMEDOUT;
-        keepon = FALSE;
-      }
+    if(Curl_timeleft_ms(data) < 0) {
+      failf(data, "Time-out");
+      result = CURLE_OPERATION_TIMEDOUT;
+      keepon = FALSE;
     }
   }
 
@@ -1464,6 +1454,7 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
     DEBUGF(infof(data, "telnet_do, poll %d fds", poll_cnt));
     switch(Curl_poll(pfd, (unsigned int)poll_cnt, interval_ms)) {
     case -1:                    /* error, stop reading */
+      result = CURLE_RECV_ERROR;
       keepon = FALSE;
       continue;
     case 0:                     /* timeout */
@@ -1523,6 +1514,8 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
         snread = (int)data->state.fread_func(buffer, 1, sizeof(buffer),
                                              data->state.in);
         if(snread == CURL_READFUNC_ABORT) {
+          failf(data, "operation aborted by callback");
+          result = CURLE_ABORTED_BY_CALLBACK;
           keepon = FALSE;
           break;
         }
@@ -1538,19 +1531,19 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
         }
         Curl_pgrs_upload_inc(data, (size_t)snread);
       }
-      else if(snread < 0)
+      else if(snread < 0) {
+        failf(data, "Failed to read input");
+        result = CURLE_READ_ERROR;
         keepon = FALSE;
+      }
 
       break;
     } /* poll switch statement */
 
-    if(data->set.timeout) {
-      if(curlx_ptimediff_ms(Curl_pgrs_now(data), &conn->created) >=
-         data->set.timeout) {
-        failf(data, "Time-out");
-        result = CURLE_OPERATION_TIMEDOUT;
-        keepon = FALSE;
-      }
+    if(Curl_timeleft_ms(data) < 0) {
+      failf(data, "Time-out");
+      result = CURLE_OPERATION_TIMEDOUT;
+      keepon = FALSE;
     }
 
     if(!result) {
@@ -1569,8 +1562,9 @@ static CURLcode telnet_do(struct Curl_easy *data, bool *done)
 /*
  * TELNET protocol handler.
  */
-static const struct Curl_protocol Curl_protocol_telnet = {
+const struct Curl_protocol Curl_protocol_telnet = {
   ZERO_NULL,                            /* setup_connection */
+  ZERO_NULL,                            /* setup_filters */
   telnet_do,                            /* do_it */
   telnet_done,                          /* done */
   ZERO_NULL,                            /* do_more */
@@ -1584,25 +1578,9 @@ static const struct Curl_protocol Curl_protocol_telnet = {
   ZERO_NULL,                            /* disconnect */
   ZERO_NULL,                            /* write_resp */
   ZERO_NULL,                            /* write_resp_hd */
-  ZERO_NULL,                            /* connection_check */
+  ZERO_NULL,                            /* connection_is_dead */
   ZERO_NULL,                            /* attach connection */
   ZERO_NULL,                            /* follow */
 };
 
 #endif /* !CURL_DISABLE_TELNET */
-
-/*
- * TELNET protocol handler.
- */
-const struct Curl_scheme Curl_scheme_telnet = {
-  "telnet",                             /* scheme */
-#ifdef CURL_DISABLE_TELNET
-  ZERO_NULL,
-#else
-  &Curl_protocol_telnet,
-#endif
-  CURLPROTO_TELNET,                     /* protocol */
-  CURLPROTO_TELNET,                     /* family */
-  PROTOPT_NONE | PROTOPT_NOURLQUERY,    /* flags */
-  PORT_TELNET,                          /* defport */
-};

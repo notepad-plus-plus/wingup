@@ -146,7 +146,7 @@ am__CONFIG_DISTCLEAN_FILES = config.status config.cache config.log \
  configure.lineno config.status.lineno
 mkinstalldirs = $(install_sh) -d
 CONFIG_HEADER = $(top_builddir)/lib/curl_config.h
-CONFIG_CLEAN_FILES = libcurl.pc curl-config
+CONFIG_CLEAN_FILES = curl-config libcurl.pc
 CONFIG_CLEAN_VPATH_FILES =
 am__vpath_adj_setup = srcdirstrip=`echo "$(srcdir)" | sed 's|.|.|g'`;
 am__vpath_adj = case $$p in \
@@ -305,9 +305,11 @@ CURL_CA_BUNDLE = @CURL_CA_BUNDLE@
 CURL_CA_EMBED = @CURL_CA_EMBED@
 CURL_CFLAG_EXTRAS = @CURL_CFLAG_EXTRAS@
 CURL_CPP = @CURL_CPP@
+CURL_HAVE_ZLIB = @CURL_HAVE_ZLIB@
 CURL_LIBCURL_VERSIONED_SYMBOLS_PREFIX = @CURL_LIBCURL_VERSIONED_SYMBOLS_PREFIX@
 CURL_LIBCURL_VERSIONED_SYMBOLS_SONAME = @CURL_LIBCURL_VERSIONED_SYMBOLS_SONAME@
 CURL_NETWORK_AND_TIME_LIBS = @CURL_NETWORK_AND_TIME_LIBS@
+CURL_PACKAGE_MAINTAINER = @CURL_PACKAGE_MAINTAINER@
 CYGPATH_W = @CYGPATH_W@
 DANTED = @DANTED@
 DEFS = @DEFS@
@@ -328,7 +330,7 @@ FILECMD = @FILECMD@
 FISH_FUNCTIONS_DIR = @FISH_FUNCTIONS_DIR@
 GCOV = @GCOV@
 GREP = @GREP@
-HAVE_LIBZ = @HAVE_LIBZ@
+H2O = @H2O@
 HTTPD = @HTTPD@
 HTTPD_NGHTTPX = @HTTPD_NGHTTPX@
 INSTALL = @INSTALL@
@@ -460,7 +462,6 @@ CMAKE_DIST = \
   CMake/FindLibgsasl.cmake                       \
   CMake/FindLibidn2.cmake                        \
   CMake/FindLibpsl.cmake                         \
-  CMake/FindLibrtmp.cmake                        \
   CMake/FindLibssh.cmake                         \
   CMake/FindLibssh2.cmake                        \
   CMake/FindLibuv.cmake                          \
@@ -485,9 +486,33 @@ CMAKE_DIST = \
   tests/cmake/test.cpp                           \
   tests/cmake/test.sh
 
-EXTRA_DIST = CHANGES.md COPYING RELEASE-NOTES Dockerfile .clang-tidy.yml .editorconfig $(CMAKE_DIST)
+EXTRA_DIST = \
+  .clang-tidy.yml \
+  .editorconfig \
+  CHANGES.md \
+  COPYING \
+  Dockerfile \
+  RELEASE-NOTES \
+  $(CMAKE_DIST)
+
 DISTCLEANFILES = buildinfo.txt
 bin_SCRIPTS = curl-config
+CURL_ETAGS_FILES = \
+  $(srcdir)/include/curl/curl.h \
+  $(srcdir)/include/curl/curlver.h \
+  $(srcdir)/include/curl/easy.h \
+  $(srcdir)/include/curl/header.h \
+  $(srcdir)/include/curl/mprintf.h \
+  $(srcdir)/include/curl/multi.h \
+  $(srcdir)/include/curl/options.h \
+  $(srcdir)/include/curl/stdcheaders.h \
+  $(srcdir)/include/curl/system.h \
+  $(srcdir)/include/curl/typecheck-gcc.h \
+  $(srcdir)/include/curl/urlapi.h \
+  $(srcdir)/include/curl/websockets.h
+
+ETAGS_ARGS = $(CURL_ETAGS_FILES)
+TAGS_DEPENDENCIES = $(CURL_ETAGS_FILES)
 SUBDIRS = lib docs src scripts
 DIST_SUBDIRS = $(SUBDIRS) tests projects include docs
 pkgconfigdir = $(libdir)/pkgconfig
@@ -528,9 +553,9 @@ $(top_srcdir)/configure: @MAINTAINER_MODE_TRUE@ $(am__configure_deps)
 $(ACLOCAL_M4): @MAINTAINER_MODE_TRUE@ $(am__aclocal_m4_deps)
 	$(am__cd) $(srcdir) && $(ACLOCAL) $(ACLOCAL_AMFLAGS)
 $(am__aclocal_m4_deps):
-libcurl.pc: $(top_builddir)/config.status $(srcdir)/libcurl.pc.in
-	cd $(top_builddir) && $(SHELL) ./config.status $@
 curl-config: $(top_builddir)/config.status $(srcdir)/curl-config.in
+	cd $(top_builddir) && $(SHELL) ./config.status $@
+libcurl.pc: $(top_builddir)/config.status $(srcdir)/libcurl.pc.in
 	cd $(top_builddir) && $(SHELL) ./config.status $@
 install-binSCRIPTS: $(bin_SCRIPTS)
 	@$(NORMAL_INSTALL)
@@ -1050,6 +1075,7 @@ dist-hook:
 
 check: test examples check-docs
 
+@CROSSCOMPILING_TRUE@test-quiet: test
 @CROSSCOMPILING_TRUE@test-full: test
 @CROSSCOMPILING_TRUE@test-nonflaky: test
 @CROSSCOMPILING_TRUE@test-torture: test
@@ -1062,7 +1088,9 @@ check: test examples check-docs
 @CROSSCOMPILING_TRUE@test:
 @CROSSCOMPILING_TRUE@	@echo "NOTICE: we cannot run the tests when cross-compiling!"
 
-@CROSSCOMPILING_FALSE@test:
+@CROSSCOMPILING_FALSE@test: test-quiet
+
+@CROSSCOMPILING_FALSE@test-quiet:
 @CROSSCOMPILING_FALSE@	@(cd tests; $(MAKE) all quiet-test)
 
 @CROSSCOMPILING_FALSE@test-full:
@@ -1126,7 +1154,10 @@ checksrc:
 	(cd docs/examples && $(MAKE) checksrc)
 	(cd projects && $(MAKE) checksrc)
 
-lint: checksrc
+badwords:
+	@PERL@ $(top_srcdir)/scripts/badwords-all
+
+lint: badwords checksrc
 	@PERL@ $(top_srcdir)/scripts/spacecheck.pl
 
 tidy:
@@ -1135,9 +1166,6 @@ tidy:
 
 clean-local:
 	(cd tests && $(MAKE) clean)
-
-badwords:
-	$(top_srcdir)/scripts/badwords-all
 
 # Tell versions [3.59,3.63) of GNU make to not export all variables.
 # Otherwise a system limit (for SysV at least) may be exceeded.

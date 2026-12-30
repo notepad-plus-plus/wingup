@@ -5,9 +5,9 @@
 HTTP
 HTTP POST
 HTTP Digest auth
+libtest
 </keywords>
 </info>
-# Server-side
 <reply>
 <data crlf="headers">
 HTTP/1.1 100 Continue
@@ -51,7 +51,6 @@ ok
 </datacheck>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -59,11 +58,8 @@ http
 <features>
 crypto
 digest
+md5
 </features>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 small chunked HTTP POSTs with digest auth and progress callback
@@ -73,7 +69,6 @@ http://%HOSTIP:%HTTPPORT/%TESTNUMBER %LOGDIR/ip%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <file name="%LOGDIR/ip%TESTNUMBER">
 Progress: start UL 0/0

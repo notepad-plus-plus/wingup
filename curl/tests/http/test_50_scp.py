@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 #***************************************************************************
 #                                  _   _ ____  _
 #  Project                     ___| | | |  _ \| |
@@ -28,10 +26,9 @@ import difflib
 import filecmp
 import logging
 import os
+
 import pytest
-
-from testenv import Env, CurlClient, Sshd
-
+from testenv import CurlClient, Env, MitmServer, Sshd
 
 log = logging.getLogger(__name__)
 
@@ -41,11 +38,22 @@ log = logging.getLogger(__name__)
 class TestScp:
 
     @pytest.fixture(autouse=True, scope='class')
-    def _class_scope(self, env, sshd):
-        env.make_data_file(indir=sshd.home_dir, fname="data-10k", fsize=10*1024)
-        env.make_data_file(indir=sshd.home_dir, fname="data-10m", fsize=10*1024*1024)
-        env.make_data_file(indir=env.gen_dir, fname="data-10k", fsize=10*1024)
-        env.make_data_file(indir=env.gen_dir, fname="data-10m", fsize=10*1024*1024)
+    @classmethod
+    def _class_scope(cls, env, sshd):
+        env.make_data_file(indir=sshd.home_dir, fname="data-10k", fsize=10 * 1024)
+        env.make_data_file(indir=sshd.home_dir, fname="data-10m", fsize=10 * 1024 * 1024)
+        env.make_data_file(indir=env.gen_dir, fname="data-10k", fsize=10 * 1024)
+        env.make_data_file(indir=env.gen_dir, fname="data-1m", fsize=1 * 1024 * 1024)
+        env.make_data_file(indir=env.gen_dir, fname="data-10m", fsize=10 * 1024 * 1024)
+
+    @pytest.fixture(autouse=True, scope='class')
+    @classmethod
+    def sshd_cutoff(cls, env, sshd):
+        # MitmServer cuts off uploads after 256kb and drops subsequent data into the void
+        mitm = MitmServer('mitm', env, sshd.port, 256 * 1024)
+        mitm.startup()
+        yield mitm
+        mitm.shutdown()
 
     def test_50_01_insecure(self, env: Env, sshd: Sshd):
         curl = CurlClient(env=env)
@@ -186,14 +194,31 @@ class TestScp:
         for i in range(count):
             self.check_upload(sshd, srcfile, f'{destfile}.{i}')
 
+    @pytest.mark.skipif(condition=Env.curl_uses_lib('libssh'), reason="libssh fails this")
+    def test_50_23_ul_cut(self, env: Env, sshd: Sshd, sshd_cutoff):
+        # upload 1mb through the Mitm server that silently drops data after 256kb
+        # curl needs to notice that the upload did not reach the server
+        srcfile = os.path.join(env.gen_dir, 'data-1m')
+        destfile = os.path.join(sshd.home_dir, 'upload_23.data')
+        curl = CurlClient(env=env)
+        url = f'scp://{env.domain1}:{sshd_cutoff.port}/{destfile}'
+        r = curl.ssh_upload(urls=[url], fupload=srcfile, extra_args=[
+            '--insecure',
+            '--key', sshd.user1_privkey_file,
+            '--user', f'{os.environ["USER"]}:',
+        ])
+        r.check_exit_code(79)  # CURLE_SSH
+
     def check_downloads(self, client, srcfile: str, count: int,
                         complete: bool = True):
         for i in range(count):
             dfile = client.download_file(i)
             assert os.path.exists(dfile)
             if complete and not filecmp.cmp(srcfile, dfile, shallow=False):
-                diff = "".join(difflib.unified_diff(a=open(srcfile).readlines(),
-                                                    b=open(dfile).readlines(),
+                with open(srcfile) as fa, open(dfile) as fb:
+                    a = fa.readlines()
+                    b = fb.readlines()
+                diff = "".join(difflib.unified_diff(a=a, b=b,
                                                     fromfile=srcfile,
                                                     tofile=dfile,
                                                     n=1))
@@ -203,8 +228,10 @@ class TestScp:
         assert os.path.exists(srcfile)
         assert os.path.exists(destfile)
         if not filecmp.cmp(srcfile, destfile, shallow=False):
-            diff = "".join(difflib.unified_diff(a=open(srcfile).readlines(),
-                                                b=open(destfile).readlines(),
+            with open(srcfile) as fa, open(destfile) as fb:
+                a = fa.readlines()
+                b = fb.readlines()
+            diff = "".join(difflib.unified_diff(a=a, b=b,
                                                 fromfile=srcfile,
                                                 tofile=destfile,
                                                 n=1))

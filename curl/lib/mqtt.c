@@ -42,7 +42,7 @@
 /* first byte is command.
    second byte is for flags. */
 #define MQTT_MSG_CONNECT    0x10
-/* #define MQTT_MSG_CONNACK    0x20 */
+#define MQTT_MSG_CONNACK    0x20
 #define MQTT_MSG_PUBLISH    0x30
 #define MQTT_MSG_SUBSCRIBE  0x82
 #define MQTT_MSG_SUBACK     0x90
@@ -67,8 +67,10 @@ enum mqttstate {
   MQTT_SUBACK_COMING,     /* 4 - the SUBACK remainder */
   MQTT_PUBWAIT,    /* 5 - wait for publish */
   MQTT_PUB_REMAIN,  /* 6 - wait for the remainder of the publish */
+  MQTT_POST_DRAIN,        /* 7 - finish sending PUBLISH */
+  MQTT_DISCONNECT_DRAIN,  /* 8 - finish sending DISCONNECT */
 
-  MQTT_NOSTATE /* 7 - never used an actual state */
+  MQTT_NOSTATE /* 9 - never used an actual state */
 };
 
 struct mqtt_conn {
@@ -91,7 +93,7 @@ struct MQTT {
   BIT(pingsent); /* 1 while we wait for ping response */
 };
 
-static void mqtt_easy_dtor(void *key, size_t klen, void *entry)
+static void mqtt_easy_dtor(const void *key, size_t klen, void *entry)
 {
   struct MQTT *mq = entry;
   (void)key;
@@ -101,7 +103,7 @@ static void mqtt_easy_dtor(void *key, size_t klen, void *entry)
   curlx_free(mq);
 }
 
-static void mqtt_conn_dtor(void *key, size_t klen, void *entry)
+static void mqtt_conn_dtor(const void *key, size_t klen, void *entry)
 {
   (void)key;
   (void)klen;
@@ -140,24 +142,37 @@ static CURLcode mqtt_send(struct Curl_easy *data,
   if(!mq)
     return CURLE_FAILED_INIT;
 
+  /* A new packet must not replace a previously queued packet tail. */
+  DEBUGASSERT(!curlx_dyn_len(&mq->sendbuf));
   result = Curl_xfer_send(data, buf, len, FALSE, &n);
   if(result)
     return result;
   mq->lastTime = *Curl_pgrs_now(data);
   Curl_debug(data, CURLINFO_HEADER_OUT, buf, n);
-  if(len != n) {
-    size_t nsend = len - n;
-    if(curlx_dyn_len(&mq->sendbuf)) {
-      DEBUGASSERT(curlx_dyn_len(&mq->sendbuf) >= nsend);
-      result = curlx_dyn_tail(&mq->sendbuf, nsend); /* keep this much */
-    }
-    else {
-      result = curlx_dyn_addn(&mq->sendbuf, &buf[n], nsend);
-    }
-  }
-  else
-    curlx_dyn_reset(&mq->sendbuf);
+  if(len != n)
+    result = curlx_dyn_addn(&mq->sendbuf, &buf[n], len - n);
   return result;
+}
+
+/* Send the queued tail, preserving any bytes that still cannot be sent. */
+static CURLcode mqtt_flush(struct Curl_easy *data)
+{
+  struct MQTT *mq = Curl_meta_get(data, CURL_META_MQTT_EASY);
+  size_t len, n;
+  CURLcode result;
+
+  if(!mq)
+    return CURLE_FAILED_INIT;
+  len = curlx_dyn_len(&mq->sendbuf);
+  if(!len)
+    return CURLE_OK;
+
+  result = Curl_xfer_send(data, curlx_dyn_ptr(&mq->sendbuf), len, FALSE, &n);
+  if(result)
+    return result;
+  mq->lastTime = *Curl_pgrs_now(data);
+  Curl_debug(data, CURLINFO_HEADER_OUT, curlx_dyn_ptr(&mq->sendbuf), n);
+  return curlx_dyn_tail(&mq->sendbuf, len - n);
 }
 
 /* Generic function called by the multi interface to figure out what socket(s)
@@ -166,7 +181,11 @@ static CURLcode mqtt_send(struct Curl_easy *data,
 static CURLcode mqtt_pollset(struct Curl_easy *data,
                              struct easy_pollset *ps)
 {
-  return Curl_pollset_add_in(data, ps, data->conn->sock[FIRSTSOCKET]);
+  struct MQTT *mq = Curl_meta_get(data, CURL_META_MQTT_EASY);
+  struct Curl_cfchain *chain = &data->conn->chain;
+  if(mq && curlx_dyn_len(&mq->sendbuf))
+    return Curl_pollset_add_out(data, ps, chain->sock);
+  return Curl_pollset_add_in(data, ps, chain->sock);
 }
 
 static int mqtt_encode_len(char *buf, size_t len)
@@ -276,15 +295,13 @@ static CURLcode mqtt_connect(struct Curl_easy *data)
   size_t start_user = 0;
   size_t start_pwd = 0;
   char client_id[MQTT_CLIENTID_LEN + 1] = "curl";
-  const size_t clen = strlen("curl");
+  const size_t clen = CURL_CSTRLEN("curl");
   char *packet = NULL;
 
   /* extracting username from request */
-  const char *username = data->state.aptr.user ? data->state.aptr.user : "";
-  const size_t ulen = strlen(username);
-  /* extracting password from request */
-  const char *passwd = data->state.aptr.passwd ? data->state.aptr.passwd : "";
-  const size_t plen = strlen(passwd);
+  struct Curl_creds *creds = data->state.creds;
+  const size_t ulen = creds ? strlen(creds->user) : 0;
+  const size_t plen = creds ? strlen(creds->passwd) : 0;
   const size_t payloadlen = ulen + plen + MQTT_CLIENTID_LEN + 2 +
   /* The plus 2s below are for the MSB and LSB describing the length of the
      string to be added on the payload. Refer to spec 1.5.2 and 1.5.4 */
@@ -326,7 +343,7 @@ static CURLcode mqtt_connect(struct Curl_easy *data)
   if(ulen) {
     start_pwd += 2;
 
-    rc = add_user(username, ulen,
+    rc = add_user(creds->user, ulen,
                   (unsigned char *)packet, start_user, remain_pos);
     if(rc) {
       failf(data, "Username too long: [%zu]", ulen);
@@ -337,7 +354,7 @@ static CURLcode mqtt_connect(struct Curl_easy *data)
 
   /* if passwd was provided, add it to the packet */
   if(plen) {
-    rc = add_passwd(passwd, plen, packet, start_pwd, remain_pos);
+    rc = add_passwd(creds->passwd, plen, packet, start_pwd, remain_pos);
     if(rc) {
       failf(data, "Password too long: [%zu]", plen);
       result = CURLE_WEIRD_SERVER_REPLY;
@@ -349,10 +366,11 @@ static CURLcode mqtt_connect(struct Curl_easy *data)
     result = mqtt_send(data, packet, packetlen);
 
 end:
-  if(packet)
+  if(packet) {
+    curlx_memzero(packet, packetlen);
     curlx_free(packet);
-  Curl_safefree(data->state.aptr.user);
-  Curl_safefree(data->state.aptr.passwd);
+  }
+  Curl_creds_unlink(&data->state.creds);
   return result;
 }
 
@@ -410,6 +428,10 @@ static CURLcode mqtt_verify_connack(struct Curl_easy *data)
   DEBUGASSERT(mq);
   if(!mq)
     return CURLE_FAILED_INIT;
+  if(mq->firstbyte != MQTT_MSG_CONNACK) {
+    failf(data, "Expected CONNACK (0x20) but got 0x%02x", mq->firstbyte);
+    return CURLE_WEIRD_SERVER_REPLY;
+  }
   if(mq->remaining_length != 2) {
     failf(data, "CONNACK expected Remaining Length 2, got %zu",
           mq->remaining_length);
@@ -427,7 +449,7 @@ static CURLcode mqtt_verify_connack(struct Curl_easy *data)
 
   if(ptr[0] != 0x00 || ptr[1] != 0x00) {
     failf(data, "Expected %02x%02x but got %02x%02x",
-          0x00, 0x00, ptr[0], ptr[1]);
+          0x00U, 0x00U, (unsigned char)ptr[0], (unsigned char)ptr[1]);
     curlx_dyn_reset(&mq->recvbuf);
     return CURLE_WEIRD_SERVER_REPLY;
   }
@@ -441,7 +463,7 @@ static CURLcode mqtt_get_topic(struct Curl_easy *data,
   const char *path = data->state.up.path;
   CURLcode result = CURLE_URL_MALFORMAT;
   if(strlen(path) > 1) {
-    result = Curl_urldecode(path + 1, 0, topic, topiclen, REJECT_NADA);
+    result = Curl_urldecode(path + 1, 0, topic, topiclen, REJECT_CTRL);
     if(!result && (*topiclen > 0xffff)) {
       failf(data, "Too long MQTT topic");
       result = CURLE_URL_MALFORMAT;
@@ -573,6 +595,14 @@ static CURLcode mqtt_publish(struct Curl_easy *data)
   if(result)
     goto fail;
 
+  /* silly check for silly analyzers. On 32-bit systems a payload length close
+     to 4GB can wrap, but it is impossible to have such a large buffer in
+     memory on those systems */
+  if((SIZE_MAX - topiclen - 2) < payloadlen) {
+    result = CURLE_TOO_LARGE;
+    goto fail;
+  }
+
   remaininglength = payloadlen + 2 + topiclen;
   encodelen = mqtt_encode_len(encodedbytes, remaininglength);
   if(remaininglength > (MAX_MQTT_MESSAGE_SIZE - encodelen - 1)) {
@@ -605,9 +635,9 @@ fail:
   return result;
 }
 
-/* return 0 on success, non-zero on error */
-static int mqtt_decode_len(size_t *lenp, const unsigned char *buf,
-                           size_t buflen)
+/* return FALSE on success, TRUE on error */
+static bool mqtt_decode_len(size_t *lenp, const unsigned char *buf,
+                            size_t buflen)
 {
   size_t len = 0;
   size_t mult = 1;
@@ -616,18 +646,21 @@ static int mqtt_decode_len(size_t *lenp, const unsigned char *buf,
 
   for(i = 0; (i < buflen) && (encoded & 128); i++) {
     if(i == 4)
-      return 1; /* bad size */
+      return TRUE; /* bad size */
     encoded = buf[i];
     len += (encoded & 127) * mult;
     mult *= 128;
   }
+  if(encoded & 128)
+    /* truncated size */
+    return TRUE;
 
   *lenp = len;
-  return 0;
+  return FALSE;
 }
 
 #if defined(DEBUGBUILD) && defined(CURLVERBOSE)
-static const char *statenames[] = {
+static const char * const statenames[] = {
   "MQTT_FIRST",
   "MQTT_REMAINING_LENGTH",
   "MQTT_CONNACK",
@@ -635,6 +668,8 @@ static const char *statenames[] = {
   "MQTT_SUBACK_COMING",
   "MQTT_PUBWAIT",
   "MQTT_PUB_REMAIN",
+  "MQTT_POST_DRAIN",
+  "MQTT_DISCONNECT_DRAIN",
 
   "NOT A STATE"
 };
@@ -774,7 +809,7 @@ static CURLcode mqtt_do(struct Curl_easy *data, bool *done)
 
   result = mqtt_connect(data);
   if(result) {
-    failf(data, "Error %d sending MQTT CONNECT request", result);
+    failf(data, "Error %d sending MQTT CONNECT request", (int)result);
     return result;
   }
   mqstate(data, MQTT_FIRST, MQTT_CONNACK);
@@ -826,6 +861,8 @@ static CURLcode mqtt_ping(struct Curl_easy *data)
   return result;
 }
 
+/*
+ */
 static CURLcode mqtt_doing(struct Curl_easy *data, bool *done)
 {
   struct MQTT *mq = Curl_meta_get(data, CURL_META_MQTT_EASY);
@@ -841,14 +878,16 @@ static CURLcode mqtt_doing(struct Curl_easy *data, bool *done)
 
   if(curlx_dyn_len(&mq->sendbuf)) {
     /* send the remainder of an outgoing packet */
-    result = mqtt_send(data, curlx_dyn_ptr(&mq->sendbuf),
-                       curlx_dyn_len(&mq->sendbuf));
-    if(result)
+    result = mqtt_flush(data);
+    /* CURLE_OK can still mean a short write. Wait for writable progress
+       before sending another packet or processing a reply. */
+    if(result || curlx_dyn_len(&mq->sendbuf))
       return result;
   }
 
   result = mqtt_ping(data);
-  if(result)
+  /* Packet processing may send more output, so finish PINGREQ first. */
+  if(result || curlx_dyn_len(&mq->sendbuf))
     return result;
 
   infof(data, "mqtt_doing: state [%d]", (int)mqtt->state);
@@ -892,22 +931,44 @@ static CURLcode mqtt_doing(struct Curl_easy *data, bool *done)
       break;
     }
     mq->npacket = 0;
+    /* PINGRESP and DISCONNECT must have remaining_length == 0 and
+     * reserved bits (low nibble) must be zero per MQTT 3.1.1
+     * sections 2.2.2, 3.13.1 and 3.14.1. Reject before state
+     * dispatch to prevent nextstate confusion. */
+    {
+      const unsigned char type = mq->firstbyte & 0xF0;
+      const unsigned char reserved = mq->firstbyte & 0x0F;
+      if((type == MQTT_MSG_DISCONNECT || type == MQTT_MSG_PINGRESP) &&
+         (mq->remaining_length || reserved)) {
+        failf(data,
+              "Broker sent malformed %s "
+              "(remaining_length=%zu, header byte=0x%02x)",
+              type == MQTT_MSG_DISCONNECT ? "DISCONNECT" : "PINGRESP",
+              mq->remaining_length, mq->firstbyte);
+        result = CURLE_WEIRD_SERVER_REPLY;
+        break;
+      }
+    }
     if(mq->remaining_length) {
       mqstate(data, mqtt->nextstate, MQTT_NOSTATE);
       break;
     }
-    mqstate(data, MQTT_FIRST, MQTT_FIRST);
-
     if(mq->firstbyte == MQTT_MSG_DISCONNECT) {
       infof(data, "Got DISCONNECT");
+      mqstate(data, MQTT_FIRST, MQTT_FIRST);
       *done = TRUE;
     }
-
-    /* ping response */
-    if(mq->firstbyte == MQTT_MSG_PINGRESP) {
+    else if(mq->firstbyte == MQTT_MSG_PINGRESP) {
+      /* ping response */
       infof(data, "Received ping response.");
       mq->pingsent = FALSE;
-      mqstate(data, MQTT_FIRST, MQTT_PUBWAIT);
+      mqstate(data, MQTT_FIRST, mqtt->nextstate);
+    }
+    else {
+      failf(data,
+            "Broker sent unexpected zero-length packet (header byte=0x%02x)",
+            mq->firstbyte);
+      result = CURLE_WEIRD_SERVER_REPLY;
     }
     break;
   case MQTT_CONNACK:
@@ -915,23 +976,35 @@ static CURLcode mqtt_doing(struct Curl_easy *data, bool *done)
     if(result)
       break;
 
-    if(data->state.httpreq == HTTPREQ_POST) {
-      result = mqtt_publish(data);
-      if(!result) {
-        result = mqtt_disconnect(data);
-        *done = TRUE;
-      }
-      mqtt->nextstate = MQTT_FIRST;
-    }
-    else {
+    if(data->state.httpreq != HTTPREQ_POST) {
       result = mqtt_subscribe(data);
-      if(!result) {
+      if(!result)
         mqstate(data, MQTT_FIRST, MQTT_SUBACK);
-      }
+      break;
     }
+
+    result = mqtt_publish(data);
+    if(result)
+      break;
+    mqstate(data, MQTT_POST_DRAIN, MQTT_NOSTATE);
+    FALLTHROUGH();
+  case MQTT_POST_DRAIN:
+    /* PUBLISH must be complete before DISCONNECT can use the send buffer. */
+    if(curlx_dyn_len(&mq->sendbuf))
+      break;
+    result = mqtt_disconnect(data);
+    if(result)
+      break;
+    mqstate(data, MQTT_DISCONNECT_DRAIN, MQTT_NOSTATE);
+    FALLTHROUGH();
+  case MQTT_DISCONNECT_DRAIN:
+    /* Completing now would discard any DISCONNECT bytes still queued. */
+    if(!curlx_dyn_len(&mq->sendbuf))
+      *done = TRUE;
     break;
 
   case MQTT_SUBACK:
+  case MQTT_SUBACK_COMING:
   case MQTT_PUBWAIT:
   case MQTT_PUB_REMAIN:
     result = mqtt_read_publish(data, done);
@@ -955,17 +1028,18 @@ static CURLcode mqtts_connecting(struct Curl_easy *data, bool *done)
   struct connectdata *conn = data->conn;
   CURLcode result;
 
-  result = Curl_conn_connect(data, FIRSTSOCKET, TRUE, done);
+  result = Curl_conn_connect(data, TRUE, done);
   if(result)
-    connclose(conn, "Failed TLS connection");
+    connclose(conn);
   return result;
 }
 
 /*
  * MQTTS protocol.
  */
-static const struct Curl_protocol Curl_protocol_mqtts = {
+const struct Curl_protocol Curl_protocol_mqtts = {
   mqtt_setup_conn,                    /* setup_connection */
+  ZERO_NULL,                          /* setup_filters */
   mqtt_do,                            /* do_it */
   mqtt_done,                          /* done */
   ZERO_NULL,                          /* do_more */
@@ -979,7 +1053,7 @@ static const struct Curl_protocol Curl_protocol_mqtts = {
   ZERO_NULL,                          /* disconnect */
   ZERO_NULL,                          /* write_resp */
   ZERO_NULL,                          /* write_resp_hd */
-  ZERO_NULL,                          /* connection_check */
+  ZERO_NULL,                          /* connection_is_dead */
   ZERO_NULL,                          /* attach connection */
   ZERO_NULL,                          /* follow */
 };
@@ -989,8 +1063,9 @@ static const struct Curl_protocol Curl_protocol_mqtts = {
 /*
  * MQTT protocol.
  */
-static const struct Curl_protocol Curl_protocol_mqtt = {
+const struct Curl_protocol Curl_protocol_mqtt = {
   mqtt_setup_conn,                    /* setup_connection */
+  ZERO_NULL,                          /* setup_filters */
   mqtt_do,                            /* do_it */
   mqtt_done,                          /* done */
   ZERO_NULL,                          /* do_more */
@@ -1004,38 +1079,9 @@ static const struct Curl_protocol Curl_protocol_mqtt = {
   ZERO_NULL,                          /* disconnect */
   ZERO_NULL,                          /* write_resp */
   ZERO_NULL,                          /* write_resp_hd */
-  ZERO_NULL,                          /* connection_check */
+  ZERO_NULL,                          /* connection_is_dead */
   ZERO_NULL,                          /* attach connection */
   ZERO_NULL,                          /* follow */
 };
 
 #endif /* CURL_DISABLE_MQTT */
-
-const struct Curl_scheme Curl_scheme_mqtts = {
-  "mqtts",                            /* scheme */
-#if defined(CURL_DISABLE_MQTT) || !defined(USE_SSL)
-  ZERO_NULL,
-#else
-  &Curl_protocol_mqtts,
-#endif
-  CURLPROTO_MQTTS,                    /* protocol */
-  CURLPROTO_MQTT,                     /* family */
-  PROTOPT_SSL,                        /* flags */
-  PORT_MQTTS,                         /* defport */
-};
-
-/*
- * MQTT protocol.
- */
-const struct Curl_scheme Curl_scheme_mqtt = {
-  "mqtt",                             /* scheme */
-#ifdef CURL_DISABLE_MQTT
-  ZERO_NULL,
-#else
-  &Curl_protocol_mqtt,
-#endif
-  CURLPROTO_MQTT,                     /* protocol */
-  CURLPROTO_MQTT,                     /* family */
-  PROTOPT_NONE,                       /* flags */
-  PORT_MQTT,                          /* defport */
-};

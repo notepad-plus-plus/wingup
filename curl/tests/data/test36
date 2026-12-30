@@ -5,10 +5,8 @@
 HTTP
 HTTP GET
 chunked Transfer-Encoding
-FAILURE
 </keywords>
 </info>
-# Server-side
 <reply>
 <data>
 HTTP/1.1 200 funky chunky!
@@ -32,7 +30,6 @@ a
 </datacheck>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -45,7 +42,6 @@ http://%HOSTIP:%HTTPPORT/%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 56

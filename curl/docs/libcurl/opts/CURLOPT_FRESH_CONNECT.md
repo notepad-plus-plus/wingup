@@ -33,6 +33,11 @@ by force instead of trying to reuse an existing one. This option should be
 used with caution and only if you understand what it does as it may impact
 performance negatively.
 
+This option only affects the first request of a transfer. If libcurl does
+more requests in the same transfer, for example to follow a redirect (see
+CURLOPT_FOLLOWLOCATION(3)) or for HTTP authentication, those requests may
+reuse an existing connection, including one kept alive by a previous transfer.
+
 Related functionality is CURLOPT_FORBID_REUSE(3) which makes sure the
 connection is closed after use so that it cannot be reused.
 
@@ -52,10 +57,11 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com/");
     curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
     /* this transfer must use a new connection, not reuse an existing */
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
     curl_easy_cleanup(curl);
   }
 }

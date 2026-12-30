@@ -55,6 +55,10 @@ previous ones. Set it to NULL to disable its use again.
 
 The default value for this can be figured out with CURLINFO_CAINFO(3).
 
+For LDAP, this option only has an effect when using the OpenLDAP backend,
+which routes TLS through libcurl. It is not supported by AppleLDAP. WinLDAP
+uses the Windows CA store for root certificates.
+
 # DEFAULT
 
 Built-in system specific. When curl is built with Schannel, this option is not
@@ -69,9 +73,10 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com/");
     curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/certs/cabundle.pem");
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
     curl_easy_cleanup(curl);
   }
 }

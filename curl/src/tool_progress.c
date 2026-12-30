@@ -28,11 +28,14 @@
 
 /* The point of this function would be to return a string of the input data,
    but never longer than 5 columns (+ one zero byte).
-   Add suffix k, M, G when suitable... */
+   Add suffix k, M, G when suitable...
+
+   @unittest 1622
+ */
 UNITTEST char *max5data(curl_off_t bytes, char *max5, size_t mlen)
 {
   /* a signed 64-bit value is 8192 petabytes maximum */
-  const char unit[] = { 'k', 'M', 'G', 'T', 'P', 'E', 0 };
+  static const char unit[] = { 'k', 'M', 'G', 'T', 'P', 'E', 0 };
   int k = 0;
   if(bytes < 100000) {
     curl_msnprintf(max5, mlen, "%5" CURL_FORMAT_CURL_OFF_T, bytes);
@@ -61,6 +64,15 @@ UNITTEST char *max5data(curl_off_t bytes, char *max5, size_t mlen)
   return max5;
 }
 
+static void add_offt(curl_off_t *val, curl_off_t add)
+{
+  if(CURL_OFF_T_MAX - *val < add)
+    /* maxed out! */
+    *val = CURL_OFF_T_MAX;
+  else
+    *val += add;
+}
+
 int xferinfo_cb(void *clientp,
                 curl_off_t dltotal,
                 curl_off_t dlnow,
@@ -71,6 +83,9 @@ int xferinfo_cb(void *clientp,
   struct OperationConfig *config = per->config;
   per->dltotal = dltotal;
   per->dlnow = dlnow;
+  if(dltotal)
+    add_offt(&per->dltotal, per->dlretry);
+  add_offt(&per->dlnow, per->dlretry);
   per->ultotal = ultotal;
   per->ulnow = ulnow;
 
@@ -85,8 +100,11 @@ int xferinfo_cb(void *clientp,
   return 0;
 }
 
-/* Provide a time string that is 8 letters long (plus the zero byte) */
-UNITTEST void time2str(char *r, size_t rlen, curl_off_t seconds)
+/* Provide a time string that is 8 letters long (plus the zero byte)
+
+   @unittest 1622
+ */
+UNITTEST void timebuf(char *r, size_t rlen, curl_off_t seconds)
 {
   curl_off_t h;
   if(seconds <= 0) {
@@ -121,8 +139,8 @@ UNITTEST void time2str(char *r, size_t rlen, curl_off_t seconds)
   }
 }
 
-static curl_off_t all_dltotal = 0;
-static curl_off_t all_ultotal = 0;
+static curl_off_t all_dltotal_done = 0;
+static curl_off_t all_ultotal_done = 0;
 static curl_off_t all_dlalready = 0;
 static curl_off_t all_ulalready = 0;
 
@@ -136,19 +154,10 @@ static unsigned int speedindex;
 static bool indexwrapped;
 static struct speedcount speedstore[SPEEDCNT];
 
-static void add_offt(curl_off_t *val, curl_off_t add)
-{
-  if(CURL_OFF_T_MAX - *val < add)
-    /* maxed out! */
-    *val = CURL_OFF_T_MAX;
-  else
-    *val += add;
-}
-
 /*
-  |DL% UL%  Dled  Uled  Xfers  Live Total     Current  Left    Speed
-  |  6 --   9.9G     0     2     2   0:00:40  0:00:02  0:00:37 4087M
-*/
+   |DL% UL%  Dled  Uled  Xfers  Live Total     Current  Left    Speed
+   |  6 --   9.9G     0     2     2   0:00:40  0:00:02  0:00:37 4087M
+ */
 bool progress_meter(CURLM *multi, struct curltime *start, bool final)
 {
   static struct curltime stamp;
@@ -179,6 +188,8 @@ bool progress_meter(CURLM *multi, struct curltime *start, bool final)
     struct per_transfer *per;
     curl_off_t all_dlnow = 0;
     curl_off_t all_ulnow = 0;
+    curl_off_t all_dltotal = all_dltotal_done;
+    curl_off_t all_ultotal = all_ultotal_done;
     curl_off_t xfers_added = 0;
     curl_off_t xfers_running = 0;
     bool dlknown = TRUE;
@@ -196,18 +207,12 @@ bool progress_meter(CURLM *multi, struct curltime *start, bool final)
       add_offt(&all_ulnow, per->ulnow);
       if(!per->dltotal)
         dlknown = FALSE;
-      else if(!per->dltotal_added) {
-        /* only add this amount once */
+      else
         add_offt(&all_dltotal, per->dltotal);
-        per->dltotal_added = TRUE;
-      }
       if(!per->ultotal)
         ulknown = FALSE;
-      else if(!per->ultotal_added) {
-        /* only add this amount once */
+      else
         add_offt(&all_ultotal, per->ultotal);
-        per->ultotal_added = TRUE;
-      }
     }
     if(dlknown && all_dltotal)
       curl_msnprintf(dlpercen, sizeof(dlpercen), "%3" CURL_FORMAT_CURL_OFF_T,
@@ -260,14 +265,14 @@ bool progress_meter(CURLM *multi, struct curltime *start, bool final)
     if(dlknown && speed) {
       curl_off_t est = all_dltotal / speed;
       curl_off_t left = (all_dltotal - all_dlnow) / speed;
-      time2str(time_left, sizeof(time_left), left);
-      time2str(time_total, sizeof(time_total), est);
+      timebuf(time_left, sizeof(time_left), left);
+      timebuf(time_total, sizeof(time_total), est);
     }
     else {
-      time2str(time_left, sizeof(time_left), 0);
-      time2str(time_total, sizeof(time_total), 0);
+      timebuf(time_left, sizeof(time_left), 0);
+      timebuf(time_total, sizeof(time_total), 0);
     }
-    time2str(time_spent, sizeof(time_spent), spent);
+    timebuf(time_spent, sizeof(time_spent), spent);
 
     (void)curl_multi_get_offt(multi, CURLMINFO_XFERS_ADDED, &xfers_added);
     (void)curl_multi_get_offt(multi, CURLMINFO_XFERS_RUNNING, &xfers_running);
@@ -306,12 +311,18 @@ void progress_finalize(struct per_transfer *per)
   /* get the numbers before this transfer goes away */
   add_offt(&all_dlalready, per->dlnow);
   add_offt(&all_ulalready, per->ulnow);
-  if(!per->dltotal_added) {
-    add_offt(&all_dltotal, per->dltotal);
-    per->dltotal_added = TRUE;
-  }
-  if(!per->ultotal_added) {
-    add_offt(&all_ultotal, per->ultotal);
-    per->ultotal_added = TRUE;
-  }
+  add_offt(&all_dltotal_done, per->dltotal);
+  add_offt(&all_ultotal_done, per->ultotal);
+}
+
+void progress_reset_retry(struct per_transfer *per)
+{
+  per->dlnow = per->dlretry;
+  per->ulnow = 0;
+  per->dltotal = 0;
+  per->ultotal = 0;
+
+  /* Discarded bytes can make the counters decrease between samples. */
+  speedindex = 0;
+  indexwrapped = FALSE;
 }

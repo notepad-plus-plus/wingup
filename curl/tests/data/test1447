@@ -3,14 +3,11 @@
 <info>
 <keywords>
 HTTP proxy
-FAILURE
 </keywords>
 </info>
-# Server-side
 <reply>
 </reply>
 
-# Client-side
 <client>
 <features>
 http
@@ -24,7 +21,6 @@ Provide illegal proxy name
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 # Could not resolve proxy name
 <errorcode>

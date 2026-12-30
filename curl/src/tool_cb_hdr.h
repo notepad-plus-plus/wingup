@@ -24,6 +24,7 @@
  *
  ***************************************************************************/
 #include "tool_setup.h"
+#include "slist_wc.h"
 
 /*
  * curl operates using a single HdrCbData struct variable, a
@@ -45,16 +46,15 @@ struct HdrCbData {
   struct OutStruct *outs;
   struct OutStruct *heads;
   struct OutStruct *etag_save;
-  struct curl_slist *headlist;
+  struct slist_wc *headlist;
   bool honor_cd_filename;
 };
 
 int tool_write_headers(struct HdrCbData *hdrcbdata, FILE *stream);
 
 /*
-** callback for CURLOPT_HEADERFUNCTION
-*/
-
+ * callback for CURLOPT_HEADERFUNCTION
+ */
 size_t tool_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata);
 
 #endif /* HEADER_CURL_TOOL_CB_HDR_H */

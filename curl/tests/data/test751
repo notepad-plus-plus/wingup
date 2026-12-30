@@ -3,6 +3,7 @@
 <info>
 <keywords>
 MULTI
+libtest
 </keywords>
 </info>
 <reply>
@@ -10,12 +11,7 @@ MULTI
 </data>
 </reply>
 
-# Client-side
 <client>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 multi - add many easy handles

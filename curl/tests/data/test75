@@ -5,14 +5,11 @@
 HTTP
 HTTP GET
 globbing
-FAILURE
 </keywords>
 </info>
-# Server-side
 <reply>
 </reply>
 
-# Client-side
 <client>
 <features>
 http
@@ -25,13 +22,12 @@ HTTP, urlglob retrieval with bad range
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 3
 </errorcode>
 <stdout mode="text">
-curl: (3) bad range in URL position 47:
+curl: (3) bad range in position 47:
 http://a-site-never-accessed.example.org/[2-1]
                                               ^
 </stdout>

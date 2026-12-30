@@ -3,16 +3,14 @@
 <info>
 <keywords>
 HTTP
-FAILURE
 non-existing host
+may-retry-on-valgrind
 </keywords>
 </info>
 
-# Server-side
 <reply>
 </reply>
 
-# Client-side
 <client>
 <features>
 http
@@ -25,7 +23,6 @@ attempt connect to non-existing hostname
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 6

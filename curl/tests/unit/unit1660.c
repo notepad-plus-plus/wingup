@@ -24,7 +24,6 @@
 #include "unitcheck.h"
 
 #if !defined(CURL_DISABLE_HTTP) && !defined(CURL_DISABLE_HSTS)
-
 #include "urldata.h"
 #include "hsts.h"
 
@@ -46,7 +45,7 @@ static CURLcode test_unit1660(const char *arg)
   struct testit {
     const char *host;
     const char *chost;     /* if non-NULL, use to lookup with */
-    const char *hdr;       /* if NULL, just do the lookup */
+    const char *hdr;       /* if NULL, do the lookup */
     const CURLcode result; /* parse result */
   };
 
@@ -109,6 +108,7 @@ static CURLcode test_unit1660(const char *arg)
   const char *chost;
   CURL *easy;
   char savename[256];
+  char longhost[2100];
 
   abort_unless(h, "Curl_hsts_init()");
 
@@ -128,19 +128,119 @@ static CURLcode test_unit1660(const char *arg)
 
       if(result != headers[i].result) {
         curl_mfprintf(stderr, "Curl_hsts_parse(%s) failed: %d\n",
-                      headers[i].hdr, result);
+                      headers[i].hdr, (int)result);
         unitfail++;
         continue;
       }
       else if(result) {
-        curl_mprintf("Input %u: error %d\n", i, (int)result);
+        curl_mprintf("Input %d: error %d\n", i, (int)result);
         continue;
       }
     }
 
     chost = headers[i].chost ? headers[i].chost : headers[i].host;
-    e = Curl_hsts(h, chost, strlen(chost), TRUE);
+    e = hsts_check(h, chost, strlen(chost), TRUE);
     showsts(e, chost);
+  }
+
+  result = Curl_hsts_parse(h, "prefix.example",
+                           "max-age=60; includeSubDomainsExtra");
+  fail_if(result, "failed to parse unknown HSTS directive");
+  e = hsts_check(h, "child.prefix.example",
+                 strlen("child.prefix.example"), TRUE);
+  fail_if(e, "unknown directive enabled subdomain matching");
+  result = Curl_hsts_parse(h, "prefix.example", "max-age=0");
+  fail_if(result, "failed to remove HSTS test entry");
+
+  result = Curl_hsts_parse(h, "unknown.example",
+                           "max-age-extra=1; max-age=60");
+  fail_if(result, "failed to ignore unknown HSTS directive");
+  e = hsts_check(h, "unknown.example", strlen("unknown.example"), FALSE);
+  fail_if(!e, "recognized directive after unknown directive was ignored");
+  result = Curl_hsts_parse(h, "unknown.example", "max-age=0");
+  fail_if(result, "failed to remove HSTS test entry");
+
+  /* a subdomain longer than 2048 bytes must still match */
+  result = Curl_hsts_parse(h, "long.example", "max-age=60; includeSubDomains");
+  fail_if(result, "failed to parse HSTS header");
+  memset(longhost, 'a', sizeof(longhost));
+  memcpy(&longhost[sizeof(longhost) - sizeof(".long.example")],
+         ".long.example", sizeof(".long.example"));
+  e = hsts_check(h, longhost, strlen(longhost), TRUE);
+  fail_if(!e, "long subdomain did not match includeSubDomains entry");
+  result = Curl_hsts_parse(h, "long.example", "max-age=0");
+  fail_if(result, "failed to remove HSTS test entry");
+
+  /* Verify that copying HSTS entries merges duplicate hosts. */
+  {
+    struct hsts *src = Curl_hsts_init();
+    struct hsts *dst = Curl_hsts_init();
+
+    if(src && dst) {
+      result = Curl_hsts_parse(src, "merge.example",
+                               "max-age=100; includeSubDomains");
+      fail_if(result, "failed to populate source HSTS cache");
+
+      result = Curl_hsts_parse(dst, "merge.example", "max-age=200");
+      fail_if(result, "failed to populate destination HSTS cache");
+
+      result = Curl_hsts_copy(dst, src);
+      fail_if(result, "failed to copy HSTS cache");
+
+      fail_if(Curl_llist_count(&dst->list) != 1,
+              "HSTS copy created duplicate entries");
+
+      e = hsts_check(src, "merge.example",
+                     strlen("merge.example"), FALSE);
+      fail_if(!e, "missing source HSTS entry");
+
+      {
+        struct stsentry *merged =
+          hsts_check(dst, "merge.example",
+                     strlen("merge.example"), FALSE);
+
+        fail_if(!merged, "missing merged HSTS entry");
+        if(e && merged) {
+          fail_if(merged->expires != e->expires + 100,
+                  "HSTS copy did not preserve larger expiry");
+          fail_if(!merged->includeSubDomains,
+                  "HSTS copy lost includeSubDomains");
+        }
+      }
+      /* Verify that a longer source expiry is also preserved. */
+      result = Curl_hsts_parse(src, "merge.example", "max-age=300");
+      fail_if(result, "failed to update source HSTS entry");
+
+      result = Curl_hsts_copy(dst, src);
+      fail_if(result, "failed to copy updated HSTS cache");
+
+      fail_if(Curl_llist_count(&dst->list) != 1,
+              "HSTS copy created duplicate entries");
+
+      e = hsts_check(dst, "merge.example",
+                     strlen("merge.example"), FALSE);
+      if(e) {
+        struct stsentry *source =
+          hsts_check(src, "merge.example",
+                     strlen("merge.example"), FALSE);
+
+        fail_if(!source, "missing source HSTS entry");
+        if(source)
+          fail_if(e->expires != source->expires,
+                  "HSTS copy did not update expiry");
+        fail_if(!e->includeSubDomains,
+                "HSTS copy lost existing includeSubDomains");
+      }
+      else {
+        fail_if(TRUE, "missing merged HSTS entry");
+      }
+    }
+    else {
+      fail_if(TRUE, "failed to initialize HSTS caches");
+    }
+
+    Curl_hsts_cleanup(&src);
+    Curl_hsts_cleanup(&dst);
   }
 
   curl_mprintf("Number of entries: %zu\n", Curl_llist_count(&h->list));
@@ -148,13 +248,20 @@ static CURLcode test_unit1660(const char *arg)
   /* verify that it is exists for 7 seconds */
   chost = "expire.example";
   for(i = 100; i < 110; i++) {
-    e = Curl_hsts(h, chost, strlen(chost), TRUE);
+    e = hsts_check(h, chost, strlen(chost), TRUE);
     showsts(e, chost);
     deltatime++; /* another second passed */
   }
 
   curl_msnprintf(savename, sizeof(savename), "%s.save", arg);
   (void)Curl_hsts_save(easy, h, savename);
+
+#if defined(HAVE_UNISTD_H) && !defined(_WIN32)
+  if(!access("/dev/full", W_OK)) {
+    result = Curl_hsts_save(easy, h, "/dev/full");
+    fail_unless(result == CURLE_WRITE_ERROR, "HSTS write error ignored");
+  }
+#endif
   Curl_hsts_cleanup(&h);
   curl_easy_cleanup(easy);
   curl_global_cleanup();

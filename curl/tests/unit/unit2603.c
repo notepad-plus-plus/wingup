@@ -24,7 +24,6 @@
 #include "unitcheck.h"
 
 #ifndef CURL_DISABLE_HTTP
-
 #include "urldata.h"
 #include "http1.h"
 #include "curl_trc.h"
@@ -49,7 +48,7 @@ static void check_eq(const char *s, const char *exp_s, const char *name)
 }
 
 struct tcase {
-  const char **input;
+  const char * const *input;
   const char *default_scheme;
   const char *custom_method;
   const char *method;
@@ -77,16 +76,14 @@ static void parse_success(const struct tcase *t)
     result = Curl_h1_req_parse_read(&p, buf, buflen, t->default_scheme,
                                     t->custom_method, 0, &nread);
     if(result) {
-      curl_mfprintf(stderr, "got result %d parsing: '%s'\n", result, buf);
+      curl_mfprintf(stderr, "got result %d parsing: '%s'\n", (int)result, buf);
       fail("error consuming");
     }
     in_consumed += nread;
-    if(nread != buflen) {
-      if(!p.done) {
-        curl_mfprintf(stderr, "only %zd/%zu consumed for: '%s'\n",
-                      nread, buflen, buf);
-        fail("not all consumed");
-      }
+    if(nread != buflen && !p.done) {
+      curl_mfprintf(stderr, "only %zu/%zu consumed for: '%s'\n",
+                    nread, buflen, buf);
+      fail("not all consumed");
     }
   }
 
@@ -103,7 +100,7 @@ static void parse_success(const struct tcase *t)
     check_eq(p.req->authority, t->authority, "authority");
     check_eq(p.req->path, t->path, "path");
     if(Curl_dynhds_count(&p.req->headers) != t->header_count) {
-      curl_mfprintf(stderr, "expected %zu headers but got %zu\n",
+      curl_mfprintf(stderr, "expected %zu headers but got %u\n",
                     t->header_count, Curl_dynhds_count(&p.req->headers));
       fail("unexpected req header count");
     }
@@ -118,7 +115,7 @@ static CURLcode test_unit2603(const char *arg)
   UNITTEST_BEGIN_SIMPLE
 
 #ifndef CURL_DISABLE_HTTP
-  static const char *T1_INPUT[] = {
+  static const char * const T1_INPUT[] = {
     "GET /path HTTP/1.1\r\nHost: test.curl.se\r\n\r\n",
     NULL,
   };
@@ -129,7 +126,7 @@ static CURLcode test_unit2603(const char *arg)
     T1_INPUT, "https", NULL, "GET", "https", NULL, "/path", 1, 0
   };
 
-  static const char *T2_INPUT[] = {
+  static const char * const T2_INPUT[] = {
     "GET /path HTT",
     "P/1.1\r\nHost: te",
     "st.curl.se\r\n\r",
@@ -140,7 +137,7 @@ static CURLcode test_unit2603(const char *arg)
     T2_INPUT, NULL, NULL, "GET", NULL, NULL, "/path", 1, 8
   };
 
-  static const char *T3_INPUT[] = {
+  static const char * const T3_INPUT[] = {
     "GET ftp://ftp.curl.se/xxx?a=2 HTTP/1.1\r\nContent-Length: 0\r",
     "\nUser-Agent: xxx\r\n\r\n",
     NULL,
@@ -149,7 +146,7 @@ static CURLcode test_unit2603(const char *arg)
     T3_INPUT, NULL, NULL, "GET", "ftp", "ftp.curl.se", "/xxx?a=2", 2, 0
   };
 
-  static const char *T4_INPUT[] = {
+  static const char * const T4_INPUT[] = {
     "CONNECT ftp.curl.se:123 HTTP/1.1\r\nContent-Length: 0\r\n",
     "User-Agent: xxx\r\n",
     "nothing:  \r\n\r\n\n\n",
@@ -159,7 +156,7 @@ static CURLcode test_unit2603(const char *arg)
     T4_INPUT, NULL, NULL, "CONNECT", NULL, "ftp.curl.se:123", NULL, 3, 2
   };
 
-  static const char *T6_INPUT[] = {
+  static const char * const T6_INPUT[] = {
     "PUT /path HTTP/1.1\nHost: test.curl.se\n\n123",
     NULL,
   };
@@ -168,7 +165,7 @@ static CURLcode test_unit2603(const char *arg)
   };
 
   /* test a custom method with space, #19543 */
-  static const char *T7_INPUT[] = {
+  static const char * const T7_INPUT[] = {
     "IN SANE /path HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
     NULL,
   };

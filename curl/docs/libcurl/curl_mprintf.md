@@ -54,7 +54,7 @@ write output to stdout, the standard output stream; **curl_mfprintf()** and
 **curl_mvsnprintf()** write to the character string **buffer**.
 
 The functions **curl_msnprintf()** and **curl_mvsnprintf()** write at most
-*maxlength* bytes (including the terminating null byte ('0')) to
+*maxlength* bytes (including the null-terminator byte ('0')) to
 *buffer*.
 
 The functions **curl_mvprintf()**, **curl_mvfprintf()**,
@@ -141,7 +141,7 @@ overrides a space if both are used.
 
 # Field width
 
-An optional decimal digit string (with nonzero first digit) specifying a
+An optional decimal digit string (with non-zero first digit) specifying a
 minimum field width. If the converted value has fewer characters than the
 field width, it gets padded with spaces on the left (or right, if the
 left-adjustment flag has been given). Instead of a decimal digit string one
@@ -246,10 +246,10 @@ is written.
 
 The *const char ** argument is expected to be a pointer to an array of
 character type (pointer to a string). Characters from the array are written up
-to (but not including) a terminating null byte. If a precision is specified,
+to (but not including) a null-terminator byte. If a precision is specified,
 no more than the number specified are written. If a precision is given, no
 null byte need be present; if the precision is not specified, or is greater
-than the size of the array, the array must contain a terminating null byte.
+than the size of the array, the array must contain a null-terminator byte.
 
 ## p
 
@@ -269,7 +269,7 @@ A '%' symbol is written. No argument is converted.
 # EXAMPLE
 
 ~~~c
-const char *name = "John";
+static const char *name = "John";
 
 int main(void)
 {
@@ -288,3 +288,6 @@ a newly allocated string, or NULL if it failed.
 All other functions return the number of characters actually printed
 (excluding the null byte used to end output to strings). Note that this
 sometimes differ from how the POSIX versions of these functions work.
+
+Since libcurl 8.23.0 curl_mfprintf, curl_mprintf, curl_mvfprintf and
+curl_mvprintf return -1 when the output fails.

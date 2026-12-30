@@ -5,10 +5,10 @@
 curl_formadd
 curl_formget
 FORM
+libtest
 </keywords>
 </info>
 
-# Client-side
 <client>
 <features>
 http
@@ -17,9 +17,6 @@ form-api
 <name>
 formpost tests
 </name>
-<tool>
-lib%TESTNUMBER
-</tool>
 <command>
 %LOGDIR/test-%TESTNUMBER
 </command>

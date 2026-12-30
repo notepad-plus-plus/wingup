@@ -29,9 +29,6 @@
  * Macros used in operate()
  */
 
-/* return TRUE if the error code is "lethal" */
-bool setopt_bad(CURLcode result);
-
 #ifndef CURL_DISABLE_LIBCURL_OPTION
 
 /* Associate symbolic names with option values */
@@ -78,7 +75,7 @@ extern const struct NameValueUnsigned setopt_nv_CURLHSTS[];
 /* Intercept setopt calls for --libcurl */
 
 CURLcode tool_setopt_enum(CURL *curl, const char *name, CURLoption tag,
-                          const struct NameValue *nv, long lval);
+                          const struct NameValue *nvlist, long lval);
 CURLcode tool_setopt_SSLVERSION(CURL *curl, const char *name, CURLoption tag,
                                 long lval);
 CURLcode tool_setopt_flags(CURL *curl, struct OperationConfig *config,
@@ -86,7 +83,8 @@ CURLcode tool_setopt_flags(CURL *curl, struct OperationConfig *config,
                            const struct NameValue *nv, long lval);
 CURLcode tool_setopt_bitmask(CURL *curl,
                              const char *name, CURLoption tag,
-                             const struct NameValueUnsigned *nv, long lval);
+                             const struct NameValueUnsigned *nvlist,
+                             long lval);
 CURLcode tool_setopt_mimepost(CURL *curl, struct OperationConfig *config,
                               const char *name, CURLoption tag,
                               curl_mime *mimepost);
@@ -94,19 +92,29 @@ CURLcode tool_setopt_slist(CURL *curl, const char *name, CURLoption tag,
                            struct curl_slist *list);
 CURLcode tool_setopt_long(CURL *curl, const char *name, CURLoption tag,
                           long lval);
+CURLcode tool_setopt_long_force(CURL *curl, const char *name, CURLoption tag,
+                                long lval);
 CURLcode tool_setopt_offt(CURL *curl, const char *name, CURLoption tag,
                           curl_off_t lval);
 CURLcode tool_setopt_str(CURL *curl, struct OperationConfig *config,
                          const char *name, CURLoption tag,
-                         ...) WARN_UNUSED_RESULT;
+                         const char *value) WARN_UNUSED_RESULT;
 CURLcode tool_setopt_ptr(CURL *curl, const char *name, CURLoption tag, ...);
 
 #define my_setopt_long(x, y, z)       tool_setopt_long(x, #y, y, z)
+#define my_setopt_long_force(x, y, z) tool_setopt_long_force(x, #y, y, z)
 #define my_setopt_offt(x, y, z)       tool_setopt_offt(x, #y, y, z)
 #define my_setopt_ptr(x, y, z)        tool_setopt_ptr(x, #y, y, z)
 #define my_setopt_str(x, y, z)        tool_setopt_str(x, config, #y, y, z)
 #define my_setopt_mimepost(x, y, z)   tool_setopt_mimepost(x, config, #y, y, z)
-#define my_setopt_slist(x, y, z)      tool_setopt_slist(x, #y, y, z)
+
+#define my_setopt_slist(x, y, z)                             \
+  do {                                                       \
+    CURLcode slist_result = tool_setopt_slist(x, #y, y, z);  \
+    if(setopt_bad(slist_result))                             \
+      return slist_result;                                   \
+  } while(0)
+
 #define my_setopt_SSLVERSION(x, y, z) tool_setopt_SSLVERSION(x, #y, y, z)
 #define my_setopt_enum(x, y, z)       \
   tool_setopt_enum(x, #y, y, setopt_nv_ ## y, z)
@@ -127,14 +135,21 @@ CURLcode tool_setopt_ptr(CURL *curl, const char *name, CURLoption tag, ...);
 /* No --libcurl, so pass options directly to library */
 
 #define my_setopt_long(x, y, z)       curl_easy_setopt(x, y, (long)(z))
+#define my_setopt_long_force(x, y, z) curl_easy_setopt(x, y, (long)(z))
 #define my_setopt_offt(x, y, z)       curl_easy_setopt(x, y, (curl_off_t)(z))
 #define my_setopt_ptr(x, y, z)        curl_easy_setopt(x, y, z)
 #define my_setopt_str(x, y, z)        curl_easy_setopt(x, y, z)
 #define my_setopt_mimepost(x, y, z)   curl_easy_setopt(x, y, z)
-#define my_setopt_slist(x, y, z)      curl_easy_setopt(x, y, z)
 #define my_setopt_SSLVERSION(x, y, z) curl_easy_setopt(x, y, z)
 #define my_setopt_enum(x, y, z)       curl_easy_setopt(x, y, z)
 #define my_setopt_bitmask(x, y, z)    curl_easy_setopt(x, y, (long)(z))
+
+#define my_setopt_slist(x, y, z)                       \
+  do {                                                 \
+    CURLcode slist_result = curl_easy_setopt(x, y, z); \
+    if(setopt_bad(slist_result))                       \
+      return slist_result;                             \
+  } while(0)
 
 #define MY_SETOPT_STR(x, y, z)          \
   do {                                  \

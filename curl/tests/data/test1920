@@ -3,6 +3,7 @@
 <info>
 <keywords>
 cookies
+libtest
 </keywords>
 </info>
 
@@ -23,7 +24,6 @@ Set-Cookie: cookiename=cookiecontent;
 </data>
 </reply>
 
-# Client-side
 <client>
 
 <name>
@@ -35,9 +35,6 @@ http
 <features>
 cookies
 </features>
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <command>
 http://%HOSTIP:%HTTPPORT/ %LOGDIR/cookie%TESTNUMBER
@@ -51,7 +48,6 @@ example.com	FALSE	/	FALSE	0	has_js	1
 </file>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <file name="%LOGDIR/cookie%TESTNUMBER" mode="text">
 # Netscape HTTP Cookie File

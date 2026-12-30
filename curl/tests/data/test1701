@@ -3,80 +3,70 @@
 <info>
 <keywords>
 HTTP
-HTTP POST
-HTTP/2
+HTTP GET
+DELAY
 </keywords>
 </info>
-
-# Server-side
 <reply>
-<data crlf="headers" nocheck="yes">
+# the first response is exactly 60 bytes so that with writedelay the server
+# sends it in three 20 byte writes and the unsolicited second response only
+# starts arriving after the first transfer is complete and the connection
+# has been returned to the pool
+<data nocheck="yes">
 HTTP/1.1 200 OK
-Date: Tue, 09 Nov 2010 14:49:00 GMT
-Server: test-server/fake
-Last-Modified: Tue, 13 Jun 2000 12:10:00 GMT
-ETag: "21025-dc7-39462498"
-Accept-Ranges: bytes
-Content-Length: 6
-Connection: close
-Content-Type: text/html
 Funny-head: yesyes
+Content-Length: 6
 
--foo-
+first
+HTTP/1.1 200 OK
+Content-Length: 6
+
+stray
 </data>
+<data2>
+HTTP/1.1 200 OK
+Content-Length: 7
+
+second
+</data2>
+<servercmd>
+writedelay: 150
+</servercmd>
 </reply>
 
-# Client-side
 <client>
-<features>
-h2c
-</features>
 <server>
-http/2
+http
 </server>
 <name>
-HTTP/2 POST with Upgrade:
+HTTP/1.1 idle connection with unsolicited data is not reused
 </name>
-<command>
-http://%HOSTIP:%HTTP2PORT/%TESTNUMBER --http2 -d "datatosend"
+# --rate 1/s starts the second request 1000 ms after the first one started,
+# which is about 700 ms after the first response completed and the
+# connection went back to the pool, inside the one second window where the
+# pool used to skip the alive check. The stray response has fully arrived
+# about 750 ms in.
+<command option="no-include">
+http://%HOSTIP:%HTTPPORT/%TESTNUMBER http://%HOSTIP:%HTTPPORT/%TESTNUMBER0002 --rate 1/s
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
-<strip>
-^X-Forwarded-Proto:.*
-^Via:.*
-</strip>
-<protocol crlf="yes" nonewline="yes">
-POST /%TESTNUMBER HTTP/1.1
-Host: %HOSTIP:%HTTP2PORT
+<protocol crlf="yes">
+GET /%TESTNUMBER HTTP/1.1
+Host: %HOSTIP:%HTTPPORT
 User-Agent: curl/%VERSION
 Accept: */*
-Content-Length: 10
-Content-Type: application/x-www-form-urlencoded
 
-datatosend
+GET /%TESTNUMBER0002 HTTP/1.1
+Host: %HOSTIP:%HTTPPORT
+User-Agent: curl/%VERSION
+Accept: */*
+
 </protocol>
-<stdout crlf="headers">
-HTTP/1.1 101 Switching Protocols
-Connection: Upgrade
-Upgrade: h2c
-
-HTTP/2 200%SP
-date: Tue, 09 Nov 2010 14:49:00 GMT
-last-modified: Tue, 13 Jun 2000 12:10:00 GMT
-etag: "21025-dc7-39462498"
-accept-ranges: bytes
-content-length: 6
-content-type: text/html
-funny-head: yesyes
-via: 1.1 nghttpx
-
--foo-
+<stdout>
+first
+second
 </stdout>
-<stripfile>
-s/^server: nghttpx.*\r?\n//
-</stripfile>
 </verify>
 </testcase>

@@ -41,7 +41,7 @@ sections.
 
 ### Skip verification
 
-Tell curl to *not* verify the peer with `-k`/`--insecure`.
+Tell curl to *not* verify the peer with `--insecure` (or `-k` for short).
 
 We **strongly** recommend this is avoided and that even if you end up doing
 this for experimentation or development, **never** skip verification in
@@ -70,6 +70,10 @@ cert file named `curl-ca-bundle.crt` in these directories and in this order:
 
 curl 8.11.0 added a build-time option to disable this search behavior, and
 another option to restrict search to the application's directory.
+
+curl 8.19.0 added a build-time option to enable Native CA by default on
+Windows. This build-time option by default also disables searching for
+a `curl-ca-bundle.crt` on disk.
 
 ### Use the native store
 

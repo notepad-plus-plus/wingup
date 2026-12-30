@@ -99,6 +99,7 @@ This curl supports multiple TLS backends.
 
 ## `NTLM`
 NTLM authentication is supported.
+This feature was removed from curl in 8.23.0.
 
 ## `NTLM_WB`
 NTLM delegation to winbind helper is supported.
@@ -120,9 +121,6 @@ This build supports TLS session export/import, like with the --ssl-sessions.
 
 ## `SSPI`
 SSPI is supported.
-
-## `TLS-SRP`
-SRP (Secure Remote Password) authentication is supported for TLS.
 
 ## `Unicode`
 Unicode support on Windows.

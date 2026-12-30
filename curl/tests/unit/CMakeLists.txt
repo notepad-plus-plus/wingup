@@ -45,7 +45,7 @@ target_link_libraries(${BUNDLE} curlu)
 target_include_directories(${BUNDLE} PRIVATE
   "${PROJECT_BINARY_DIR}/lib"            # for "curl_config.h", "unitprotos.h"
   "${PROJECT_SOURCE_DIR}/lib"            # for "curl_setup.h", curlx
-  "${PROJECT_SOURCE_DIR}/tests/libtest"  # for "first.h", "unitcheck.h"
+  "${PROJECT_SOURCE_DIR}/tests/libtest"  # for "first.c", "first.h", "unitcheck.h"
   "${CMAKE_CURRENT_SOURCE_DIR}"          # for the generated bundle source to find included test sources
 )
 # unit tests are small pretend-libcurl-programs, pass BUILDING_LIBCURL to reflect that
@@ -57,5 +57,17 @@ if(NOT _CURL_TESTS_CONCAT)
   curl_add_clang_tidy_test_target("${BUNDLE}-clang-tidy" ${BUNDLE} ${FIRST_C} ${TESTS_C})
   if(TARGET "${BUNDLE}-clang-tidy")
     add_dependencies("${BUNDLE}-clang-tidy" curlu-unitprotos)
+  endif()
+endif()
+
+if(CMAKE_HOST_UNIX)
+  add_custom_target(unittested
+    COMMAND ${PERL_EXECUTABLE} "${PROJECT_SOURCE_DIR}/scripts/unittested" "${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}"
+    DEPENDS "${PROJECT_SOURCE_DIR}/scripts/unittested"
+    COMMENT "Running unittested"
+    VERBATIM USES_TERMINAL)
+  add_dependencies(unittested curlu-unitprotos)
+  if("$ENV{CURL_CI}" STREQUAL "" OR CURL_LINT)
+    add_dependencies(${BUNDLE} unittested)
   endif()
 endif()

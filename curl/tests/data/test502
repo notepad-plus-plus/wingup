@@ -3,9 +3,9 @@
 <info>
 <keywords>
 FILE
+libtest
 </keywords>
 </info>
-# Server-side
 <reply>
 <data>
 foo
@@ -16,15 +16,10 @@ moo
 </data>
 </reply>
 
-# Client-side
 <client>
 <server>
 file
 </server>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 simple multi file:// get
@@ -41,7 +36,6 @@ moo
 </file>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 </verify>
 </testcase>

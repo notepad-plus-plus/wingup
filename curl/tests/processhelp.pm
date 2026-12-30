@@ -58,7 +58,8 @@ BEGIN {
             # https://metacpan.org/pod/Win32::Process::List
             require Win32::Process::List;
         };
-    } else {
+    }
+    else {
       $has_win32_process = 0;
     }
 }
@@ -75,9 +76,8 @@ use globalconfig qw(
 
 #######################################################################
 # pidfromfile returns the pid stored in the given pidfile.  The value
-# of the returned pid will never be a negative value. It will be zero
-# on any file related error or if a pid can not be extracted from the
-# given file.
+# of the returned pid is never a negative value. It is zero on any file
+# related error or if a pid can not be extracted from the given file.
 #
 sub pidfromfile {
     my $pidfile = $_[0];
@@ -86,7 +86,7 @@ sub pidfromfile {
     my $waits = 0;
     # wait at max 15 seconds for the file to exist and have valid content
     while(!$pid && ($waits <= ($timeout_sec * 10))) {
-        if(-f $pidfile && -s $pidfile && open(my $pidfh, "<", "$pidfile")) {
+        if(-f $pidfile && -s $pidfile && open(my $pidfh, "<", $pidfile)) {
             $pid = 0 + <$pidfh>;
             close($pidfh);
             $pid = 0 if($pid < 0);
@@ -106,7 +106,8 @@ sub winpid_to_pid {
         my $pid = Cygwin::winpid_to_pid($vpid - 4194304);
         if($pid) {
             return $pid;
-        } else {
+        }
+        else {
             return $vpid
         }
     }
@@ -115,9 +116,9 @@ sub winpid_to_pid {
 
 #######################################################################
 # pidexists checks if a process with a given pid exists and is alive.
-# This will return the positive pid if the process exists and is alive.
-# This will return the negative pid if the process exists differently.
-# This will return 0 if the process could not be found.
+# This returns the positive pid if the process exists and is alive.
+# This returns the negative pid if the process exists differently.
+# This returns 0 if the process could not be found.
 #
 sub pidexists {
     my $pid = $_[0];
@@ -133,11 +134,12 @@ sub pidexists {
                     if(exists $processes{$pid}) {
                         return -$pid;
                     }
-                } else {
+                }
+                else {
                     my $filter = "PID eq $pid";
                     # https://ss64.com/nt/tasklist.html
-                    my $result = `tasklist -fi \"$filter\" 2>$dev_null`;
-                    if(index($result, "$pid") != -1) {
+                    my $result = qx(tasklist -fi \"$filter\" 2>$dev_null);
+                    if(index($result, $pid) != -1) {
                         return -$pid;
                     }
                 }
@@ -155,10 +157,10 @@ sub pidexists {
 }
 
 #######################################################################
-# pidterm asks the process with a given pid to terminate gracefully.
+# terminate or kill a process, pass "TERM" or "KILL" for $method.
 #
-sub pidterm {
-    my $pid = $_[0];
+sub pid_term_or_kill {
+    my ($pid, $method) = @_;
 
     if($pid > 0) {
         # request the process to quit
@@ -168,14 +170,27 @@ sub pidterm {
             if($^O ne 'MSWin32') {
                 if($has_win32_process) {
                     Win32::Process::KillProcess($pid, 0);
-                } else {
+                }
+                else {
+                    my $pwsh;
                     # https://ss64.com/nt/tasklist.html
-                    my $result = `tasklist -v -fo list -fi "PID eq $pid" 2>&1`;
+                    my $result = qx(tasklist -v -fo list -fi "PID eq $pid" 2>&1);
                     $result =~ s/\r//g;
                     $result =~ s/\n/ | /g;
-                    print "Task info for $pid before taskkill: '$result'\n";
+                    print "Task info (via tasklist) for $pid before taskkill: '$result'\n";
 
-                    $result = `powershell -Command "Get-CimInstance -ClassName Win32_Process -Filter 'ParentProcessId=$pid' | Select ProcessId,ParentProcessId,Name,CommandLine"`;
+                    $pwsh = "Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId=$pid' | " .
+                            "Select ProcessId, ParentProcessId, Name, CommandLine | " .
+                            "Out-String -Width 2048";
+                    $result = qx(powershell -Command "$pwsh");
+                    $result =~ s/\r//g;
+                    print "Task info (via Get-CimInstance) for $pid before taskkill:\n";
+                    print "$result\n";
+
+                    $pwsh = "Get-CimInstance -ClassName Win32_Process -Filter 'ParentProcessId=$pid' | " .
+                            "Select ProcessId, ParentProcessId, Name, CommandLine | " .
+                            "Out-String -Width 2048";
+                    $result = qx(powershell -Command "$pwsh");
                     $result =~ s/\r//g;
                     print "Task child processes for $pid before taskkill:\n";
                     print "$result\n";
@@ -192,14 +207,25 @@ sub pidterm {
                         print "Executing: '$cmd'\n";
                         system($cmd);
                     }
+                    else {
+                        print "taskkill disabled via CURL_TEST_NO_TASKKILL.\n";
+                    }
                 }
                 return;
             }
         }
 
         # signal the process to terminate
-        kill("TERM", $pid);
+        kill($method, $pid);
     }
+}
+
+#######################################################################
+# pidterm asks the process with a given pid to terminate gracefully.
+#
+sub pidterm {
+    my $pid = $_[0];
+    pid_term_or_kill($pid, "TERM");
 }
 
 #######################################################################
@@ -207,47 +233,7 @@ sub pidterm {
 #
 sub pidkill {
     my $pid = $_[0];
-
-    if($pid > 0) {
-        # request the process to quit
-        $pid = winpid_to_pid($pid);
-        if($pid > 4194304 && os_is_win()) {
-            $pid -= 4194304;
-            if($^O ne 'MSWin32') {
-                if($has_win32_process) {
-                    Win32::Process::KillProcess($pid, 0);
-                } else {
-                    # https://ss64.com/nt/tasklist.html
-                    my $result = `tasklist -v -fo list -fi "PID eq $pid" 2>&1`;
-                    $result =~ s/\r//g;
-                    $result =~ s/\n/ | /g;
-                    print "Task info for $pid before taskkill: '$result'\n";
-
-                    $result = `powershell -Command "Get-CimInstance -ClassName Win32_Process -Filter 'ParentProcessId=$pid' | Select ProcessId,ParentProcessId,Name,CommandLine"`;
-                    $result =~ s/\r//g;
-                    print "Task child processes for $pid before taskkill:\n";
-                    print "$result\n";
-
-                    if(!$ENV{'CURL_TEST_NO_TASKKILL'}) {
-                        # https://ss64.com/nt/taskkill.html
-                        my $cmd;
-                        if($ENV{'CURL_TEST_NO_TASKKILL_TREE'}) {
-                            $cmd = "taskkill -f    -pid $pid >$dev_null 2>&1";
-                        }
-                        else {
-                            $cmd = "taskkill -f -t -pid $pid >$dev_null 2>&1";
-                        }
-                        print "Executing: '$cmd'\n";
-                        system($cmd);
-                    }
-                }
-                return;
-            }
-        }
-
-        # signal the process to terminate
-        kill("KILL", $pid);
-    }
+    pid_term_or_kill($pid, "KILL");
 }
 
 #######################################################################
@@ -285,11 +271,11 @@ sub pidwait {
 
 #######################################################################
 # processexists checks if a process with the pid stored in the given
-# pidfile exists and is alive. This will return 0 on any file related
+# pidfile exists and is alive. This returns 0 on any file related
 # error or if a pid can not be extracted from the given file. When a
 # process with the same pid as the one extracted from the given file
 # is currently alive this returns that positive pid. Otherwise, when
-# the process is not alive, will return the negative value of the pid.
+# the process is not alive, it returns the negative value of the pid.
 #
 sub processexists {
     use POSIX ":sys_wait_h";
@@ -336,8 +322,8 @@ sub killpid {
         @requested = sort({$a <=> $b} @requested);
     }
     for(my $i = scalar(@requested) - 2; $i >= 0; $i--) {
-        if($requested[$i] == $requested[$i+1]) {
-            splice @requested, $i+1, 1;
+        if($requested[$i] == $requested[$i + 1]) {
+            splice @requested, $i + 1, 1;
         }
     }
 
@@ -472,7 +458,7 @@ sub set_advisor_read_lock {
     my ($filename) = @_;
 
     my $fileh;
-    if(open($fileh, ">", "$filename") && close($fileh)) {
+    if(open($fileh, ">", $filename) && close($fileh)) {
         return;
     }
     printf "Error creating lock file $filename error: $!\n";

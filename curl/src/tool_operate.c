@@ -23,6 +23,8 @@
  ***************************************************************************/
 #include "tool_setup.h"
 
+#include "curlx/nonblock.h" /* for curlx_nonblock() */
+
 #ifdef HAVE_LOCALE_H
 #  include <locale.h>
 #endif
@@ -134,7 +136,7 @@ static bool is_pkcs11_uri(const char *string)
  * For fixed files, find out the size of the EOF block and adjust.
  *
  * For all others, have to read the entire file in, discarding the contents.
- * Most posted text files will be small, and binary files like zlib archives
+ * Most posted text files are small, and binary files like zlib archives
  * and CD/DVD images should be either a STREAM_LF format or a fixed format.
  *
  */
@@ -176,7 +178,6 @@ static curl_off_t VmsSpecialSize(const char *name,
   case FAB$C_VAR:
   case FAB$C_VFC:
     return vms_realfilesize(name, stat_buf);
-    break;
   default:
     return stat_buf->st_size;
   }
@@ -233,6 +234,11 @@ static struct per_transfer *del_per_transfer(struct per_transfer *per)
   else
     transfersl = p;
 
+  curlx_free(per->uploadfile);
+  curlx_free(per->outfile);
+  curlx_free(per->url);
+  curlx_free(per->etag);
+  curl_easy_cleanup(per->curl);
   curlx_free(per);
 
   return n;
@@ -248,7 +254,7 @@ static CURLcode pre_transfer(struct per_transfer *per)
     /* VMS Note:
      *
      * Reading binary from files can be a problem... Only FIXED, VAR
-     * etc WITHOUT implied CC will work. Others need a \n appended to
+     * etc WITHOUT implied CC do work. Others need a \n appended to
      * a line
      *
      * - Stat gives a size but this is UNRELIABLE in VMS. E.g.
@@ -263,7 +269,7 @@ static CURLcode pre_transfer(struct per_transfer *per)
     /* Calculate the real upload size for VMS */
     per->infd = -1;
     if(curlx_stat(per->uploadfile, &fileinfo) == 0) {
-      fileinfo.st_size = VmsSpecialSize(uploadfile, &fileinfo);
+      fileinfo.st_size = VmsSpecialSize(per->uploadfile, &fileinfo);
       switch(fileinfo.st_fab_rfm) {
       case FAB$C_VAR:
       case FAB$C_VFC:
@@ -311,6 +317,9 @@ static CURLcode pre_transfer(struct per_transfer *per)
   }
   per->uploadfilesize = uploadfilesize;
   per->start = curlx_now();
+  if(!per->num_retries)
+    /* the retry timer starts with the first attempt */
+    per->retrystart = per->start;
   return result;
 }
 
@@ -319,7 +328,7 @@ void single_transfer_cleanup(void)
   struct State *state = &global->state;
   /* Free list of remaining URLs */
   glob_cleanup(&state->urlglob);
-  tool_safefree(state->uploadfile);
+  curlx_safefree(state->uploadfile);
   /* Free list of globbed upload files */
   glob_cleanup(&state->inglob);
 }
@@ -342,7 +351,7 @@ static bool is_outfile_auto_resumable(struct OperationConfig *config,
   return config->use_resume && config->resume_from_current &&
     config->resume_from >= 0 && outs->init == config->resume_from &&
     outs->bytes > 0 && outs->filename && outs->regular_file && outs->fopened &&
-    outs->stream && !ferror(outs->stream) &&
+    outs->stream && !ferror(outs->stream) && !config->encoding &&
     !config->customrequest && !per->uploadfile &&
     (config->httpreq == TOOL_HTTPREQ_UNSPEC ||
      config->httpreq == TOOL_HTTPREQ_GET) &&
@@ -350,35 +359,102 @@ static bool is_outfile_auto_resumable(struct OperationConfig *config,
     result != CURLE_WRITE_ERROR && result != CURLE_RANGE_ERROR;
 }
 
+enum retryreason {
+  RETRY_NO,
+  RETRY_ALL_ERRORS,
+  RETRY_TIMEOUT,
+  RETRY_CONNREFUSED,
+  RETRY_HTTP,
+  RETRY_FTP
+};
+
+/* figure out how long to wait until retry */
+static uint32_t retry_sleep(struct OperationConfig *config,
+                            struct per_transfer *per,
+                            enum retryreason retry,
+                            bool *retryp)
+{
+  static const char * const m[] = {
+    "(retrying all errors)",
+    ": timeout",
+    ": connection refused",
+    ": HTTP error",
+    ": FTP error"
+  };
+  CURL *curl = per->curl;
+  uint32_t sleeptime = 0;
+  if(RETRY_HTTP == retry) {
+    curl_off_t retry_after = 0;
+    curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after);
+    if(retry_after) {
+      /* make sure it does not overflow */
+      if(retry_after > (curl_off_t)(UINT32_MAX / 1000))
+        sleeptime = UINT32_MAX;
+      else
+        sleeptime = (uint32_t)retry_after * 1000U; /* milliseconds */
+
+      /* if adding retry_after seconds to the process would exceed the
+         maximum time allowed for retrying, then exit the retries right
+         away */
+      if(config->retry_maxtime_ms) {
+        timediff_t ms = curlx_timediff_ms(curlx_now(), per->retrystart);
+
+        if((CURL_OFF_T_MAX - sleeptime < ms) ||
+           (ms + sleeptime > config->retry_maxtime_ms)) {
+          warnf("The Retry-After: time would "
+                "make this command line exceed the maximum allowed time "
+                "for retries.");
+          *retryp = FALSE;
+          return 0; /* no retry */
+        }
+      }
+    }
+  }
+  if(!sleeptime && !config->retry_delay_ms) {
+    if(!per->retry_sleep)
+      per->retry_sleep = RETRY_SLEEP_DEFAULT;
+    else
+      per->retry_sleep *= 2;
+    if(per->retry_sleep > RETRY_SLEEP_MAX)
+      per->retry_sleep = RETRY_SLEEP_MAX;
+  }
+  if(!sleeptime)
+    sleeptime = per->retry_sleep;
+
+  warnf("Problem %s. Retrying in %u%s%.*u second%s. "
+        "%ld retr%s left.",
+        m[retry - 1], sleeptime / 1000,
+        (sleeptime % 1000 ? "." : ""),
+        (sleeptime % 1000 ? 3 : 0),
+        sleeptime % 1000,
+        (sleeptime == 1000 ? "" : "s"),
+        per->retry_remaining,
+        (per->retry_remaining > 1 ? "ies" : "y"));
+
+  return sleeptime;
+}
+
 static CURLcode retrycheck(struct OperationConfig *config,
                            struct per_transfer *per,
                            CURLcode result,
                            bool *retryp,
-                           long *delayms)
+                           uint32_t *delayms)
 {
   CURL *curl = per->curl;
   struct OutStruct *outs = &per->outs;
-  enum {
-    RETRY_NO,
-    RETRY_ALL_ERRORS,
-    RETRY_TIMEOUT,
-    RETRY_CONNREFUSED,
-    RETRY_HTTP,
-    RETRY_FTP,
-    RETRY_LAST /* not used */
-  } retry = RETRY_NO;
+  enum retryreason reason = RETRY_NO;
   if((result == CURLE_OPERATION_TIMEDOUT) ||
      (result == CURLE_COULDNT_RESOLVE_HOST) ||
      (result == CURLE_COULDNT_RESOLVE_PROXY) ||
      (result == CURLE_FTP_ACCEPT_TIMEOUT))
     /* retry timeout always */
-    retry = RETRY_TIMEOUT;
+    reason = RETRY_TIMEOUT;
   else if(config->retry_connrefused &&
           (result == CURLE_COULDNT_CONNECT)) {
     long oserrno = 0;
     curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &oserrno);
     if(SOCKECONNREFUSED == oserrno)
-      retry = RETRY_CONNREFUSED;
+      reason = RETRY_CONNREFUSED;
   }
   else if((result == CURLE_OK) ||
           (config->fail && (result == CURLE_HTTP_RETURNED_ERROR))) {
@@ -402,7 +478,7 @@ static CURLcode retrycheck(struct OperationConfig *config,
       case 504: /* Gateway Timeout */
       case 522: /* Connection Timed Out (Cloudflare) */
       case 524: /* Proxy Read Timeout (Cloudflare) */
-        retry = RETRY_HTTP;
+        reason = RETRY_HTTP;
         /*
          * At this point, we have already written data to the output
          * file (or terminal). If we write to a file, we must rewind
@@ -431,72 +507,24 @@ static CURLcode retrycheck(struct OperationConfig *config,
        * amount of users and we are not one of them. All 4xx codes
        * are transient.
        */
-      retry = RETRY_FTP;
+      reason = RETRY_FTP;
   }
 
-  if(result && !retry && config->retry_all_errors)
-    retry = RETRY_ALL_ERRORS;
+  if(result && !reason && config->retry_all_errors)
+    reason = RETRY_ALL_ERRORS;
 
-  if(retry) {
-    long sleeptime = 0;
-    curl_off_t retry_after = 0;
-    static const char * const m[] = {
-      NULL,
-      "(retrying all errors)",
-      ": timeout",
-      ": connection refused",
-      ": HTTP error",
-      ": FTP error"
-    };
+  if(reason) {
     bool truncate = TRUE; /* truncate output file */
 
-    if(RETRY_HTTP == retry) {
-      curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &retry_after);
-      if(retry_after) {
-        /* store in a 'long', make sure it does not overflow */
-        if(retry_after > LONG_MAX / 1000)
-          sleeptime = LONG_MAX;
-        else if((retry_after * 1000) > sleeptime)
-          sleeptime = (long)retry_after * 1000; /* milliseconds */
+    /* how long to wait until next attempt */
+    uint32_t sleeptime;
 
-        /* if adding retry_after seconds to the process would exceed the
-           maximum time allowed for retrying, then exit the retries right
-           away */
-        if(config->retry_maxtime_ms) {
-          timediff_t ms = curlx_timediff_ms(curlx_now(), per->retrystart);
+    *retryp = TRUE;
 
-          if((CURL_OFF_T_MAX - sleeptime < ms) ||
-             (ms + sleeptime > config->retry_maxtime_ms)) {
-            warnf("The Retry-After: time would "
-                  "make this command line exceed the maximum allowed time "
-                  "for retries.");
-            *retryp = FALSE;
-            return CURLE_OK; /* no retry */
-          }
-        }
-      }
-    }
-    if(!sleeptime && !config->retry_delay_ms) {
-      if(!per->retry_sleep)
-        per->retry_sleep = RETRY_SLEEP_DEFAULT;
-      else
-        per->retry_sleep *= 2;
-      if(per->retry_sleep > RETRY_SLEEP_MAX)
-        per->retry_sleep = RETRY_SLEEP_MAX;
-    }
-    if(!sleeptime)
-      sleeptime = per->retry_sleep;
-    warnf("Problem %s. "
-          "Will retry in %ld%s%.*ld second%s. "
-          "%ld retr%s left.",
-          m[retry], sleeptime / 1000L,
-          (sleeptime % 1000L ? "." : ""),
-          (sleeptime % 1000L ? 3 : 0),
-          sleeptime % 1000L,
-          (sleeptime == 1000L ? "" : "s"),
-          per->retry_remaining,
-          (per->retry_remaining > 1 ? "ies" : "y"));
-
+    sleeptime = retry_sleep(config, per, reason, retryp);
+    if(!*retryp)
+      /* no retry */
+      return result;
     per->retry_remaining--;
 
     /* Skip truncation of outfile if auto-resume is enabled for download and
@@ -523,6 +551,7 @@ static CURLcode retrycheck(struct OperationConfig *config,
         notef("Keeping %" CURL_FORMAT_CURL_OFF_T " bytes", outs->bytes);
         if(fflush(outs->stream)) {
           errorf("Failed to flush output file stream");
+          *retryp = FALSE;
           return CURLE_WRITE_ERROR;
         }
         if(outs->bytes >= CURL_OFF_T_MAX - outs->init) {
@@ -530,10 +559,12 @@ static CURLcode retrycheck(struct OperationConfig *config,
                  "%" CURL_FORMAT_CURL_OFF_T " + "
                  "%" CURL_FORMAT_CURL_OFF_T ")",
                  outs->init, outs->bytes);
+          *retryp = FALSE;
           return CURLE_WRITE_ERROR;
         }
         truncate = FALSE;
         outs->init += outs->bytes;
+        per->dlretry += outs->bytes;
         outs->bytes = 0;
         config->resume_from = outs->init;
         curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, config->resume_from);
@@ -551,30 +582,31 @@ static CURLcode retrycheck(struct OperationConfig *config,
         /* We have written data to an output file, we truncate file */
         fflush(outs->stream);
         notef("Throwing away %" CURL_FORMAT_CURL_OFF_T " bytes", outs->bytes);
+
         /* truncate file at the position where we started appending */
-#if defined(HAVE_FTRUNCATE) && !defined(__DJGPP__) && !defined(__AMIGA__)
-        if(ftruncate(fileno(outs->stream), outs->init)) {
-          /* when truncate fails, we cannot append as then we will
+        if(
+#ifdef DEBUGBUILD
+           getenv("CURL_DBG_TRUNCATE_FAIL") ||
+#endif
+           toolx_ftruncate(fileno(outs->stream), outs->init)) {
+          /* when truncate fails, we cannot append as then we
              create something strange, bail out */
           errorf("Failed to truncate file");
+          *retryp = FALSE;
           return CURLE_WRITE_ERROR;
         }
         /* now seek to the end of the file, the position where we
            truncated the file in a large file-safe way */
         rc = fseek(outs->stream, 0, SEEK_END);
-#else
-        /* ftruncate is not available, so reposition the file to the location
-           we would have truncated it. */
-        rc = curlx_fseek(outs->stream, outs->init, SEEK_SET);
-#endif
+
         if(rc) {
           errorf("Failed seeking to end of file");
+          *retryp = FALSE;
           return CURLE_WRITE_ERROR;
         }
         outs->bytes = 0; /* clear for next round */
       }
     }
-    *retryp = TRUE;
     per->num_retries++;
     *delayms = sleeptime;
     result = CURLE_OK;
@@ -596,7 +628,7 @@ static CURLcode post_check_result(struct per_transfer *per, CURLcode result)
   if(!config->synthetic_error && result &&
      (!global->silent || global->showerror)) {
     const char *msg = per->errorbuffer;
-    curl_mfprintf(tool_stderr, "curl: (%d) %s\n", result,
+    curl_mfprintf(tool_stderr, "curl: (%d) %s\n", (int)result,
                   msg[0] ? msg : curl_easy_strerror(result));
     if(result == CURLE_PEER_FAILED_VERIFICATION)
       fputs(CURL_CA_CERT_ERRORMSG, tool_stderr);
@@ -631,7 +663,7 @@ static CURLcode post_output_handling(struct per_transfer *per,
 
   /* Set file extended attributes */
   if(!result && config->xattr && outs->fopened && outs->stream) {
-    rc = fwrite_xattr(curl, per->url, fileno(outs->stream));
+    rc = fwrite_xattr(curl, per->url, fileno(outs->stream), outs->filename);
     if(rc) {
       char errbuf[STRERROR_LEN];
       warnf("Error setting extended attributes on '%s': %s", outs->filename,
@@ -649,9 +681,13 @@ static CURLcode post_output_handling(struct per_transfer *per,
     curl_easy_getinfo(curl, CURLINFO_CONDITION_UNMET, &cond_unmet);
     if(!cond_unmet && !tool_create_output_file(outs, config))
       return CURLE_WRITE_ERROR;
+    /* write headers buffered while waiting for a -J filename */
+    if(outs->stream && per->hdrcbdata.headlist &&
+       tool_write_headers(&per->hdrcbdata, outs->stream))
+      return CURLE_WRITE_ERROR;
   }
 
-  if(!outs->regular_file && outs->stream) {
+  if(!outs->regular_file && outs->stream && !outs->out_null) {
     /* Dump standard stream buffered data */
     rc = fflush(outs->stream);
     if(!result && rc) {
@@ -674,10 +710,12 @@ static CURLcode post_close_output(struct per_transfer *per,
   /* Close the outs file */
   if(outs->fopened && outs->stream) {
     rc = curlx_fclose(outs->stream);
+    outs->stream = NULL;
+    outs->fopened = FALSE;
     if(!result && rc) {
       /* something went wrong in the writing process */
       result = CURLE_WRITE_ERROR;
-      errorf("curl: (%d) Failed writing body", result);
+      errorf("curl: (%d) Failed writing body", (int)result);
     }
     if(result && config->rm_partial) {
       curlx_struct_stat st;
@@ -690,25 +728,58 @@ static CURLcode post_close_output(struct per_transfer *per,
       else
         warnf("Skipping removal; not a regular file: %s", outs->filename);
     }
-  }
-
-  /* File time can only be set _after_ the file has been closed */
-  if(!result && config->remote_time && outs->regular_file && outs->filename) {
-    /* Ask libcurl if we got a remote file time */
-    curl_off_t filetime = -1;
-    curl_easy_getinfo(per->curl, CURLINFO_FILETIME_T, &filetime);
-    if(filetime != -1)
-      setfiletime(filetime, outs->filename);
+    /* File time can only be set _after_ the file has been closed */
+    else if(!result && config->remote_time && outs->regular_file &&
+            outs->filename) {
+      /* Ask libcurl if we got a remote file time */
+      curl_off_t filetime = -1;
+      curl_easy_getinfo(per->curl, CURLINFO_FILETIME_T, &filetime);
+      if(filetime != -1)
+        setfiletime(filetime, outs->filename);
+    }
   }
   return result;
 }
+
+static CURLcode post_etag_save(struct per_transfer *per)
+{
+  struct OutStruct *etag_save = &per->etag_save;
+
+  if(per->etag && etag_save->stream) {
+    size_t etag_length = strlen(per->etag);
+
+    if(etag_save->regular_file) {
+      curlx_struct_stat file;
+      int fd = fileno(etag_save->stream);
+
+      /* Truncate regular files to avoid stale etag content */
+      if((fd != -1) &&
+         !curlx_fstat(fd, &file) &&
+         S_ISREG(file.st_mode) &&
+         toolx_ftruncate(fd, 0)) {
+        errorf("Failed writing etag");
+        return CURLE_WRITE_ERROR;
+      }
+    }
+
+    if((fwrite(per->etag, 1, etag_length, etag_save->stream) !=
+        etag_length) ||
+       (fputc('\n', etag_save->stream) == EOF) ||
+       fflush(etag_save->stream)) {
+      errorf("Failed writing etag");
+      return CURLE_WRITE_ERROR;
+    }
+  }
+  return CURLE_OK;
+}
+
 /*
  * Call this after a transfer has completed.
  */
 static CURLcode post_per_transfer(struct per_transfer *per,
                                   CURLcode result,
                                   bool *retryp,
-                                  long *delay) /* milliseconds! */
+                                  uint32_t *delay) /* milliseconds! */
 {
   struct OutStruct *outs = &per->outs;
   struct OperationConfig *config = per->config;
@@ -716,24 +787,30 @@ static CURLcode post_per_transfer(struct per_transfer *per,
   *retryp = FALSE;
   *delay = 0; /* for no retry, keep it zero */
 
+  if(per->infdopen) {
+    curlx_close(per->infd);
+    per->infdopen = FALSE;
+  }
+
   if(!per->curl || !config)
     return result;
 
 #ifdef _WIN32
-  if(per->uploadfile) {
-    if(!strcmp(per->uploadfile, ".") && per->infd > 0) {
+  if(per->uploadfile && !strcmp(per->uploadfile, ".") && per->infd > 0) {
 #ifndef CURL_WINDOWS_UWP
-      sclose(per->infd);
+    sclose(per->infd);
 #else
-      warnf("Closing per->infd != 0: FD == %d. "
-            "This behavior is only supported on desktop Windows", per->infd);
+    warnf("Closing per->infd != 0: FD == %d. "
+          "This behavior is only supported on desktop Windows", per->infd);
 #endif
-    }
   }
-  else
 #endif
-    if(per->infdopen)
-      curlx_close(per->infd);
+
+  if(per->readtimedout) {
+    per->readtimedout = FALSE;
+    per->errorbuffer[0] = 0;
+    result = CURLE_OPERATION_TIMEDOUT;
+  }
 
   if(!per->skip) {
     result = post_check_result(per, result);
@@ -746,8 +823,10 @@ static CURLcode post_per_transfer(struct per_transfer *per,
         (curlx_timediff_ms(curlx_now(), per->retrystart) <
          config->retry_maxtime_ms))) {
       result = retrycheck(config, per, result, retryp, delay);
-      if(!result && *retryp)
+      if(!result && *retryp) {
+        curlx_safefree(per->etag);
         return CURLE_OK; /* retry! */
+      }
     }
 
     if((global->progressmode == CURL_PROGRESS_BAR) &&
@@ -757,6 +836,9 @@ static CURLcode post_per_transfer(struct per_transfer *per,
       fputs("\n", per->progressbar.out);
 
     result = post_close_output(per, result);
+    /* only save the etag once the transfer has completed without error */
+    if(!result)
+      result = post_etag_save(per);
   }
   /* Write the --write-out data before cleanup but after result is final */
   if(config->writeout)
@@ -767,21 +849,19 @@ static CURLcode post_per_transfer(struct per_transfer *per,
     curlx_fclose(per->heads.stream);
 
   if(per->heads.alloc_filename)
-    tool_safefree(per->heads.filename);
+    curlx_safefree(per->heads.filename);
 
   if(per->etag_save.fopened && per->etag_save.stream)
     curlx_fclose(per->etag_save.stream);
 
   if(per->etag_save.alloc_filename)
-    tool_safefree(per->etag_save.filename);
+    curlx_safefree(per->etag_save.filename);
 
-  curl_easy_cleanup(per->curl);
+  curlx_safefree(per->etag);
+
   if(outs->alloc_filename)
-    curlx_free(outs->filename);
-  curlx_free(per->url);
-  curlx_free(per->outfile);
-  curlx_free(per->uploadfile);
-  curl_slist_free_all(per->hdrcbdata.headlist);
+    curlx_safefree(outs->filename);
+  slist_wc_free_all(per->hdrcbdata.headlist);
   per->hdrcbdata.headlist = NULL;
   return result;
 }
@@ -831,32 +911,40 @@ static CURLcode append2query(struct OperationConfig *config,
                              const char *q)
 {
   CURLcode result = CURLE_OK;
-  CURLU *uh = curl_url();
-  if(uh) {
-    CURLUcode uerr;
-    uerr = curl_url_set(uh, CURLUPART_URL, per->url, CURLU_GUESS_SCHEME);
-    if(uerr) {
-      result = urlerr_cvt(uerr);
-      errorf("(%d) Could not parse the URL, "
-             "failed to set query", result);
-      config->synthetic_error = TRUE;
-    }
-    else {
-      char *updated = NULL;
-      uerr = curl_url_set(uh, CURLUPART_QUERY, q, CURLU_APPENDQUERY);
-      if(!uerr)
-        uerr = curl_url_get(uh, CURLUPART_URL, &updated, CURLU_GUESS_SCHEME);
-      if(uerr)
+  if(q) {
+    CURLU *uh = curl_url();
+    if(uh) {
+      CURLUcode uerr;
+      uerr = curl_url_set(uh, CURLUPART_URL, per->url, CURLU_GUESS_SCHEME);
+      if(uerr) {
         result = urlerr_cvt(uerr);
-      else {
-        curlx_free(per->url); /* free previous URL */
-        per->url = updated; /* use our new URL instead! */
+        errorf("(%d) Could not parse the URL, "
+               "failed to set query", (int)result);
+        config->synthetic_error = TRUE;
       }
+      else {
+        char *updated = NULL;
+        uerr = curl_url_set(uh, CURLUPART_QUERY, q, CURLU_APPENDQUERY);
+        if(!uerr)
+          uerr = curl_url_get(uh, CURLUPART_URL, &updated,
+                              CURLU_NO_GUESS_SCHEME);
+        if(uerr)
+          result = urlerr_cvt(uerr);
+        else {
+          /* use our new URL instead! */
+          curlx_free(per->url); /* free previous URL */
+          /* make it allocated by tool memory */
+          per->url = curlx_strdup(updated);
+          curl_free(updated);
+          if(!per->url)
+            result = CURLE_OUT_OF_MEMORY;
+        }
+      }
+      curl_url_cleanup(uh);
     }
-    curl_url_cleanup(uh);
+    else
+      result = CURLE_OUT_OF_MEMORY;
   }
-  else
-    result = CURLE_OUT_OF_MEMORY;
   return result;
 }
 
@@ -877,11 +965,16 @@ static CURLcode etag_compare(struct OperationConfig *config)
 
   if((PARAM_OK == file2string(&etag_from_file, file)) &&
      etag_from_file) {
-    header = curl_maprintf("If-None-Match: %s", etag_from_file);
-    tool_safefree(etag_from_file);
+    char *h = curl_maprintf("If-None-Match: %s", etag_from_file);
+    curlx_safefree(etag_from_file);
+    if(h) {
+      /* move it to the right memory */
+      header = curlx_strdup(h);
+      curl_free(h);
+    }
   }
   else
-    header = curl_maprintf("If-None-Match: \"\"");
+    header = curlx_strdup("If-None-Match: \"\"");
 
   if(!header) {
     if(file)
@@ -892,7 +985,7 @@ static CURLcode etag_compare(struct OperationConfig *config)
 
   /* add Etag from file to list of custom headers */
   pe = add2list(&config->headers, header);
-  tool_safefree(header);
+  curlx_free(header);
 
   if(file)
     curlx_fclose(file);
@@ -938,67 +1031,76 @@ static CURLcode setup_headerfile(struct OperationConfig *config,
                                  struct per_transfer *per,
                                  struct OutStruct *heads)
 {
-  /* open file for output: */
-  if(!strcmp(config->headerfile, "%")) {
-    heads->stream = stderr;
-    /* use binary mode for protocol header output */
-    CURL_BINMODE(heads->stream);
-  }
-  else if(strcmp(config->headerfile, "-")) {
-    FILE *newfile;
-
-    /*
-     * Since every transfer has its own file handle for dumping
-     * the headers, we need to open it in append mode, since transfers
-     * might finish in any order.
-     * The first transfer clears the file.
-     *
-     * Consider placing the file handle inside the OperationConfig, so
-     * that it does not need to be opened/closed for every transfer.
-     */
-    if(config->create_dirs) {
-      CURLcode result = create_dir_hierarchy(config->headerfile);
-      /* create_dir_hierarchy shows error upon CURLE_WRITE_ERROR */
-      if(result)
-        return result;
+  if(config->headerfile) {
+    /* open file for output: */
+    if(!strcmp(config->headerfile, "%")) {
+      heads->stream = stderr;
+      /* use binary mode for protocol header output */
+      CURL_BINMODE(heads->stream);
     }
-    if(!per->prev || per->prev->config != config) {
-      newfile = curlx_fopen(config->headerfile, "wb");
-      if(newfile)
-        curlx_fclose(newfile);
-    }
-    newfile = curlx_fopen(config->headerfile, "ab");
+    else if(strcmp(config->headerfile, "-")) {
+      FILE *newfile;
 
-    if(!newfile) {
-      errorf("Failed to open %s", config->headerfile);
-      return CURLE_WRITE_ERROR;
+      /*
+       * Since every transfer has its own file handle for dumping
+       * the headers, we need to open it in append mode, since transfers
+       * might finish in any order.
+       * The first transfer clears the file.
+       *
+       * Consider placing the file handle inside the OperationConfig, so
+       * that it does not need to be opened/closed for every transfer.
+       */
+      if(config->create_dirs) {
+        CURLcode result = create_dir_hierarchy(config->headerfile);
+        /* create_dir_hierarchy shows error upon CURLE_WRITE_ERROR */
+        if(result)
+          return result;
+      }
+      if(!per->prev || per->prev->config != config) {
+        newfile = curlx_fopen(config->headerfile, "wb");
+        if(newfile)
+          curlx_fclose(newfile);
+      }
+      newfile = curlx_fopen(config->headerfile, "ab");
+
+      if(!newfile) {
+        errorf("Failed to open %s", config->headerfile);
+        return CURLE_WRITE_ERROR;
+      }
+      else {
+        heads->filename = config->headerfile;
+        heads->regular_file = TRUE;
+        heads->fopened = TRUE;
+        heads->stream = newfile;
+      }
     }
     else {
-      heads->filename = config->headerfile;
-      heads->regular_file = TRUE;
-      heads->fopened = TRUE;
-      heads->stream = newfile;
+      /* always use binary mode for protocol header output */
+      CURL_BINMODE(heads->stream);
     }
-  }
-  else {
-    /* always use binary mode for protocol header output */
-    CURL_BINMODE(heads->stream);
   }
   return CURLE_OK;
 }
 
+/* figure out and populate per->outfile */
 static CURLcode setup_outfile(struct OperationConfig *config,
                               struct per_transfer *per,
+                              struct getout *u,
                               struct OutStruct *outs,
                               bool *skipped)
 {
-  /*
-   * We have specified a filename to store the result in, or we have
-   * decided we want to use the remote filename.
-   */
   struct State *state = &global->state;
 
-  if(!per->outfile) {
+  outs->out_null = u->out_null;
+  /* if --out-null or output to stdout, return */
+  if(outs->out_null ||
+     (!u->useremote && (!u->outfile || !strcmp("-", u->outfile)))) {
+    per->outfile = u->outfile;
+    u->outfile = NULL;
+    return CURLE_OK;
+  }
+
+  if(!u->outfile) {
     SANITIZEcode sc;
     /* extract the filename from the URL */
     CURLcode result = get_url_file_name(&per->outfile, per->url, &sc);
@@ -1010,18 +1112,18 @@ static CURLcode setup_outfile(struct OperationConfig *config,
       return result;
     }
     else if(result) {
-      errorf("Failed to extract a filename"
-             " from the URL to use for storage");
+      errorf("Failed to extract a filename from the URL to use for storage");
       return result;
     }
   }
-  else if(glob_inuse(&state->urlglob)) {
-    /* fill '#1' ... '#9' terms from URL pattern */
-    char *storefile = per->outfile;
+  else if(glob_inuse(&state->urlglob) || glob_inuse(&state->inglob)) {
+    /* expand '#1' ... '#9' references from URL pattern and named references
+       from the upload file glob */
     SANITIZEcode sc;
     CURLcode result =
-      glob_match_url(&per->outfile, storefile, &state->urlglob, &sc);
-    tool_safefree(storefile);
+      glob_match_url(&per->outfile, u->outfile, &state->urlglob,
+                     glob_inuse(&state->inglob) ? &state->inglob : NULL, &sc);
+
     if(sc) {
       if(sc == SANITIZE_ERR_OUT_OF_MEMORY)
         return CURLE_OUT_OF_MEMORY;
@@ -1031,7 +1133,12 @@ static CURLcode setup_outfile(struct OperationConfig *config,
     }
     else if(result) {
       /* bad globbing */
-      warnf("bad output glob");
+      if(state->urlglob.error) {
+        glob_show_error(&state->urlglob, u->outfile, tool_stderr, result);
+        config->synthetic_error = TRUE;
+      }
+      else
+        warnf("bad output glob");
       return result;
     }
     if(!*per->outfile) {
@@ -1039,14 +1146,23 @@ static CURLcode setup_outfile(struct OperationConfig *config,
       return CURLE_WRITE_ERROR;
     }
   }
+  else {
+    per->outfile = curlx_strdup(u->outfile);
+    if(!per->outfile)
+      return CURLE_OUT_OF_MEMORY;
+  }
+
   DEBUGASSERT(per->outfile);
 
   if(config->output_dir && *config->output_dir) {
     char *d = curl_maprintf("%s/%s", config->output_dir, per->outfile);
-    if(!d)
+    curlx_safefree(per->outfile);
+    if(d) {
+      per->outfile = curlx_strdup(d); /* move to right memory */
+      curl_free(d);
+    }
+    if(!d || !per->outfile)
       return CURLE_WRITE_ERROR;
-    curlx_free(per->outfile);
-    per->outfile = d;
   }
   /* Create the directory hierarchy, if not pre-existent to a multiple
      file output call */
@@ -1085,7 +1201,7 @@ static CURLcode setup_outfile(struct OperationConfig *config,
 #ifdef __VMS
     /* open file for output, forcing VMS output format into stream
        mode which is needed for stat() call above to always work. */
-    FILE *file = curlx_fopen(outfile, "ab",
+    FILE *file = curlx_fopen(per->outfile, "ab",
                              "ctx=stm", "rfm=stmlf", "rat=cr", "mrs=0");
 #else
     /* open file for output: */
@@ -1141,7 +1257,7 @@ static void check_stdin_upload(struct OperationConfig *config,
   if(!strcmp(per->uploadfile, ".")) {
 #if defined(USE_WINSOCK) && !defined(CURL_WINDOWS_UWP)
     /* non-blocking stdin behavior on Windows is challenging
-       Spawn a new thread that will read from stdin and write
+       Spawn a new thread that reads from stdin and write
        out to a socket */
     curl_socket_t f = win32_stdin_read_thread();
 
@@ -1181,6 +1297,124 @@ static void setup_header_cb(struct OperationConfig *config,
   hdrcbdata->config = config;
 }
 
+static CURLcode setup_input_file(struct OperationConfig *config,
+                                 struct State *state, struct getout *u,
+                                 FILE *err)
+{
+  CURLcode result = CURLE_OK;
+  if(u->infile) {
+    if(!config->globoff && !glob_inuse(&state->inglob))
+      result = glob_url(&state->inglob, u->infile, &state->upnum, err);
+    if(!result && !state->uploadfile) {
+      if(glob_inuse(&state->inglob) &&
+         !glob_is_literal(&state->inglob))
+        result = glob_next_url(&state->uploadfile, &state->inglob);
+      else if(!state->upidx) {
+        /* take ownership of the allocated string */
+        state->uploadfile = u->infile;
+        u->infile = NULL;
+      }
+    }
+  }
+  return result;
+}
+
+static CURLcode setup_url_pattern(struct OperationConfig *config,
+                                  struct State *state, struct getout *u,
+                                  FILE *err)
+{
+  CURLcode result = CURLE_OK;
+  if(!state->urlnum) {
+    if(!config->globoff && !u->noglob) {
+      /* Unless explicitly shut off, we expand '{...}' and '[...]'
+         expressions and return total number of URLs in pattern set */
+      result = glob_url(&state->urlglob, u->url, &state->urlnum, err);
+    }
+    else
+      state->urlnum = 1; /* without globbing, this is a single URL */
+  }
+  return result;
+}
+
+static CURLcode setup_etag_files(struct OperationConfig *config,
+                                 struct OutStruct *etag_save,
+                                 bool *break_loop)
+{
+  CURLcode result = CURLE_OK;
+  *break_loop = FALSE;
+
+  /* --etag-save */
+  memset(etag_save, 0, sizeof(*etag_save));
+  etag_save->stream = stdout;
+
+  /* --etag-compare */
+  if(config->etag_compare_file) {
+    result = etag_compare(config);
+    if(result)
+      return result;
+  }
+
+  if(config->etag_save_file) {
+    bool badetag = FALSE;
+    result = etag_store(config, etag_save, &badetag);
+    if(result || badetag) {
+      *break_loop = TRUE;
+      return result;
+    }
+  }
+  return result;
+}
+
+static CURLcode select_next_url(struct State *state,
+                                struct getout *u,
+                                char **url)
+{
+  CURLcode result = CURLE_OK;
+  if(glob_inuse(&state->urlglob) &&
+     !glob_is_literal(&state->urlglob))
+    result = glob_next_url(url, &state->urlglob);
+  else if(!state->urlidx) {
+    *url = curlx_strdup(u->url);
+    if(!*url)
+      result = CURLE_OUT_OF_MEMORY;
+  }
+  else
+    *url = NULL;
+  return result;
+}
+
+static CURLcode setup_transfer_upload(struct OperationConfig *config,
+                                      struct per_transfer *per)
+{
+  CURLcode result = CURLE_OK;
+  if(per->uploadfile) {
+    if(stdin_upload(per->uploadfile))
+      check_stdin_upload(config, per);
+    else {
+      /* We have specified a file to upload and it is not "-" */
+      result = add_file_name_to_url(per->curl, &per->url, per->uploadfile);
+      if(result)
+        return result;
+    }
+
+    if(config->resume_from_current)
+      config->resume_from = -1; /* -1 then forces get-it-yourself */
+  }
+  return result;
+}
+
+/* returns TRUE if the given stream is a terminal */
+static bool stream_isatty(FILE *stream)
+{
+#ifdef DEBUGBUILD
+  /* the test suite sets CURL_ISATTY to make curl act as if the output goes
+     to a terminal */
+  if(getenv("CURL_ISATTY"))
+    return TRUE;
+#endif
+  return !!isatty(fileno(stream));
+}
+
 /* create a transfer */
 static CURLcode create_single(struct OperationConfig *config,
                               CURLSH *share, struct State *state,
@@ -1197,66 +1431,35 @@ static CURLcode create_single(struct OperationConfig *config,
     CURL *curl;
     struct getout *u = state->urlnode;
     FILE *err = (!global->silent || global->showerror) ? tool_stderr : NULL;
+    bool break_loop = FALSE;
 
     if(!u->url) {
       /* This node has no URL. End of the road. */
       warnf("Got more output options than URLs");
       break;
     }
-    if(u->infile) {
-      if(!config->globoff && !glob_inuse(&state->inglob))
-        result = glob_url(&state->inglob, u->infile, &state->upnum, err);
-      if(!result && !state->uploadfile) {
-        if(glob_inuse(&state->inglob))
-          result = glob_next_url(&state->uploadfile, &state->inglob);
-        else if(!state->upidx) {
-          /* copy the allocated string */
-          state->uploadfile = u->infile;
-          u->infile = NULL;
-        }
-      }
-      if(result)
-        return result;
-    }
+
+    result = setup_input_file(config, state, u, err);
+    if(result)
+      return result;
 
     if(state->upidx >= state->upnum) {
       state->urlnum = 0;
-      tool_safefree(state->uploadfile);
+      curlx_safefree(state->uploadfile);
       glob_cleanup(&state->inglob);
       state->upidx = 0;
       state->urlnode = u->next; /* next node */
+      state->upnum = 1;
       continue;
     }
 
-    if(!state->urlnum) {
-      if(!config->globoff && !u->noglob) {
-        /* Unless explicitly shut off, we expand '{...}' and '[...]'
-           expressions and return total number of URLs in pattern set */
-        result = glob_url(&state->urlglob, u->url, &state->urlnum, err);
-        if(result)
-          return result;
-      }
-      else
-        state->urlnum = 1; /* without globbing, this is a single URL */
-    }
+    result = setup_url_pattern(config, state, u, err);
+    if(result)
+      return result;
 
-    /* --etag-save */
-    memset(&etag_first, 0, sizeof(etag_first));
-    etag_first.stream = stdout;
-
-    /* --etag-compare */
-    if(config->etag_compare_file) {
-      result = etag_compare(config);
-      if(result)
-        return result;
-    }
-
-    if(config->etag_save_file) {
-      bool badetag = FALSE;
-      result = etag_store(config, &etag_first, &badetag);
-      if(result || badetag)
-        break;
-    }
+    result = setup_etag_files(config, &etag_first, &break_loop);
+    if(result || break_loop)
+      return result;
 
     curl = curl_easy_init();
     if(curl)
@@ -1274,7 +1477,7 @@ static CURLcode create_single(struct OperationConfig *config,
       per->uploadfile = curlx_strdup(state->uploadfile);
       if(!per->uploadfile ||
          SetHTTPrequest(TOOL_HTTPREQ_PUT, &config->httpreq)) {
-        tool_safefree(per->uploadfile);
+        curlx_safefree(per->uploadfile);
         curl_easy_cleanup(curl);
         return CURLE_FAILED_INIT;
       }
@@ -1282,88 +1485,52 @@ static CURLcode create_single(struct OperationConfig *config,
     per->config = config;
     per->curl = curl;
     per->urlnum = u->num;
+    per->out_scheme = NULL;
 
     /* default headers output stream is stdout */
     heads = &per->heads;
     heads->stream = stdout;
 
     /* Single header file for all URLs */
-    if(config->headerfile) {
-      result = setup_headerfile(config, per, heads);
-      if(result)
-        return result;
-    }
+    result = setup_headerfile(config, per, heads);
+    if(result)
+      return result;
     outs = &per->outs;
 
-    per->outfile = NULL;
     per->infdopen = FALSE;
     per->infd = STDIN_FILENO;
 
     /* default output stream is stdout */
     outs->stream = stdout;
 
-    if(glob_inuse(&state->urlglob))
-      result = glob_next_url(&per->url, &state->urlglob);
-    else if(!state->urlidx) {
-      per->url = curlx_strdup(u->url);
-      if(!per->url)
-        result = CURLE_OUT_OF_MEMORY;
-    }
-    else {
-      per->url = NULL;
+    result = select_next_url(state, u, &per->url);
+    if(result)
+      return result;
+    if(!per->url)
       break;
-    }
+
+    result = setup_outfile(config, per, u, outs, skipped);
     if(result)
       return result;
 
-    if(u->outfile) {
-      per->outfile = curlx_strdup(u->outfile);
-      if(!per->outfile)
-        return CURLE_OUT_OF_MEMORY;
-    }
-
-    outs->out_null = u->out_null;
-    if(!outs->out_null &&
-       (u->useremote || (per->outfile && strcmp("-", per->outfile)))) {
-      result = setup_outfile(config, per, outs, skipped);
-      if(result)
-        return result;
-    }
-
-    if(per->uploadfile) {
-
-      if(stdin_upload(per->uploadfile))
-        check_stdin_upload(config, per);
-      else {
-        /*
-         * We have specified a file to upload and it is not "-".
-         */
-        result = add_file_name_to_url(per->curl, &per->url, per->uploadfile);
-        if(result)
-          return result;
-      }
-
-      if(config->resume_from_current)
-        config->resume_from = -1; /* -1 will then force get-it-yourself */
-    }
+    result = setup_transfer_upload(config, per);
+    if(result)
+      return result;
 
     if(!outs->out_null && output_expected(per->url, per->uploadfile) &&
-       outs->stream && isatty(fileno(outs->stream)))
+       outs->stream && stream_isatty(outs->stream))
       /* we send the output to a tty, therefore we switch off the progress
          meter */
       per->noprogress = global->noprogress = global->isatty = TRUE;
     else {
-      /* progress meter is per download, so restore config
-         values */
+      /* progress meter is per download, so restore config values */
       per->noprogress = global->noprogress = orig_noprogress;
       global->isatty = orig_isatty;
     }
 
-    if(config->httpgetfields) {
-      result = append2query(config, per, config->httpgetfields);
-      if(result)
-        return result;
-    }
+    result = append2query(config, per, config->httpgetfields);
+    if(result)
+      return result;
 
     if((!per->outfile || !strcmp(per->outfile, "-")) &&
        !config->use_ascii) {
@@ -1385,14 +1552,13 @@ static CURLcode create_single(struct OperationConfig *config,
     per->retry_sleep_default = config->retry_delay_ms;
     per->retry_remaining = config->req_retry;
     per->retry_sleep = per->retry_sleep_default; /* ms */
-    per->retrystart = curlx_now();
 
     /* Here's looping around each globbed URL */
     if(++state->urlidx >= state->urlnum) {
       state->urlidx = state->urlnum = 0;
       glob_cleanup(&state->urlglob);
       state->upidx++;
-      tool_safefree(state->uploadfile); /* clear it to get the next */
+      curlx_safefree(state->uploadfile); /* clear it to get the next */
     }
     *added = TRUE;
     break;
@@ -1441,11 +1607,13 @@ static CURLcode single_transfer(struct OperationConfig *config,
 }
 
 static long all_added; /* number of easy handles currently added */
+static timediff_t retry_wait_ms; /* until the next delayed retry, or zero */
 
 /*
  * add_parallel_transfers() sets 'morep' to TRUE if there are more transfers
  * to add even after this call returns. sets 'addedp' to TRUE if one or more
- * transfers were added.
+ * transfers were added. It sets 'retry_wait_ms' to the time left until the
+ * next delayed retry is due, or zero if it did not find one.
  */
 static CURLcode add_parallel_transfers(CURLM *multi, CURLSH *share,
                                        bool *morep, bool *addedp)
@@ -1458,13 +1626,20 @@ static CURLcode add_parallel_transfers(CURLM *multi, CURLSH *share,
 
   *addedp = FALSE;
   *morep = FALSE;
+  retry_wait_ms = 0;
   mcode = curl_multi_get_offt(multi, CURLMINFO_XFERS_CURRENT, &nxfers);
   if(mcode) {
     DEBUGASSERT(0);
     return CURLE_UNKNOWN_OPTION;
   }
 
-  if(nxfers < (curl_off_t)(global->parallel_max * 2)) {
+  if(all_added >= global->parallel_max) {
+    /* we are at max parallelism, no need to create more transfers */
+    *morep = TRUE; /* pretend there are, we have not checked */
+    return CURLE_OK;
+  }
+  /* if the list is empty, create one to kickstart the loop */
+  if(!transfers) {
     bool skipped = FALSE;
     do {
       result = create_transfer(share, addedp, &skipped);
@@ -1472,15 +1647,24 @@ static CURLcode add_parallel_transfers(CURLM *multi, CURLSH *share,
         return result;
     } while(skipped);
   }
+  /* add transfers until max parallelism is achieved again */
   for(per = transfers; per && (all_added < global->parallel_max);
       per = per->next) {
     if(per->added || per->skip)
       /* already added or to be skipped */
       continue;
-    if(per->startat && (time(NULL) < per->startat)) {
-      /* this is still delaying */
-      sleeping = TRUE;
-      continue;
+    if(per->retry_delay_ms) {
+      timediff_t left_us = (per->retry_delay_ms * 1000) -
+        curlx_timediff_us(curlx_now(), per->retry_start);
+      if(left_us > 0) {
+        /* this is still delaying, wake up no earlier than when it is due */
+        timediff_t left = curlx_us_to_ceil_ms(left_us);
+        if(!retry_wait_ms || (left < retry_wait_ms))
+          retry_wait_ms = left;
+        sleeping = TRUE;
+        continue;
+      }
+      per->retry_delay_ms = 0;
     }
     per->added = TRUE;
 
@@ -1489,7 +1673,7 @@ static CURLcode add_parallel_transfers(CURLM *multi, CURLSH *share,
       return result;
 
     /* parallel connect means that we do not set PIPEWAIT since pipewait
-       will make libcurl prefer multiplexing */
+       makes libcurl prefer multiplexing */
     (void)curl_easy_setopt(per->curl, CURLOPT_PIPEWAIT,
                            global->parallel_connect ? 0L : 1L);
     (void)curl_easy_setopt(per->curl, CURLOPT_PRIVATE, per);
@@ -1554,6 +1738,7 @@ struct parastate {
 /* object to pass to the callbacks */
 struct datauv {
   uv_timer_t timeout;
+  uv_timer_t retry; /* wakes up the loop when a delayed retry is due */
   uv_loop_t *loop;
   struct parastate *s;
 };
@@ -1597,6 +1782,13 @@ static void on_uv_timeout(uv_timer_t *req)
   }
 }
 
+/* callback from libuv when a delayed retry is due, uv_run() returns after
+   this and the transfer loop adds it */
+static void on_uv_retry(uv_timer_t *req)
+{
+  (void)req;
+}
+
 /* callback from libcurl to update the timeout expiry */
 static int cb_timeout(CURLM *multi, long timeout_ms, void *userp)
 {
@@ -1620,9 +1812,7 @@ static int cb_timeout(CURLM *multi, long timeout_ms, void *userp)
 static struct contextuv *create_context(curl_socket_t sockfd,
                                         struct datauv *uv)
 {
-  struct contextuv *c;
-
-  c = (struct contextuv *)curlx_malloc(sizeof(*c));
+  struct contextuv *c = curlx_malloc(sizeof(*c));
 
   c->sockfd = sockfd;
   c->uv = uv;
@@ -1681,7 +1871,8 @@ static int cb_socket(CURL *easy, curl_socket_t s, int action,
     }
     break;
   default:
-    abort();
+    DEBUGASSERT(0);
+    return -1;
   }
 
   return 0;
@@ -1696,6 +1887,7 @@ static CURLcode parallel_event(struct parastate *s)
   uv.s = s;
   uv.loop = uv_default_loop();
   uv_timer_init(uv.loop, &uv.timeout);
+  uv_timer_init(uv.loop, &uv.retry);
   uv.timeout.data = &uv;
 
   /* setup event callbacks */
@@ -1711,19 +1903,44 @@ static CURLcode parallel_event(struct parastate *s)
                            &s->still_running);
 
   while(!s->mcode && (s->still_running || s->more_transfers)) {
+
+    if(!s->wrapitup && s->more_transfers) {
+      CURLcode result_transfer;
+      /* Add more when possible, including delayed retries that are due. */
+      result_transfer = add_parallel_transfers(s->multi, s->share,
+                                               &s->more_transfers,
+                                               &s->added_transfers);
+      if(result_transfer) {
+        if(!s->result)
+          s->result = result_transfer;
+        break;
+      }
+      if(s->added_transfers)
+        /* we added new ones, make sure the loop does not exit yet */
+        s->still_running = 1;
+    }
+    if(!s->wrapitup && retry_wait_ms)
+      uv_timer_start(&uv.retry, on_uv_retry, (uint64_t)retry_wait_ms, 0);
+    else
+      uv_timer_stop(&uv.retry);
 #if DEBUG_UV
     curl_mfprintf(tool_stderr, "parallel_event: uv_run(), "
                   "mcode=%d, %d running, %d more\n",
                   s->mcode, uv.s->still_running, s->more_transfers);
 #endif
-    uv_run(uv.loop, UV_RUN_DEFAULT);
+    /* return after each round of events to add transfers and to check for
+       retries that are due, also while other transfers are running */
+    uv_run(uv.loop, UV_RUN_ONCE);
 #if DEBUG_UV
     curl_mfprintf(tool_stderr, "parallel_event: uv_run() returned\n");
 #endif
 
-    /* early exit called */
+    /* early exit called, abort the running transfers and wait for them to
+       end, like the non-event loop does */
     if(s->wrapitup) {
-      if(s->still_running && !s->wrapitup_processed) {
+      if(!s->still_running)
+        break;
+      if(!s->wrapitup_processed) {
         struct per_transfer *per;
         for(per = transfers; per; per = per->next) {
           if(per->added)
@@ -1731,7 +1948,6 @@ static CURLcode parallel_event(struct parastate *s)
         }
         s->wrapitup_processed = TRUE;
       }
-      break;
     }
   }
 
@@ -1746,8 +1962,13 @@ static CURLcode parallel_event(struct parastate *s)
   }
 
   /* We need to cleanup the multi here, since the uv context lives on the
-   * stack and will be gone. multi_cleanup can trigger events! */
+   * stack and about to be gone. multi_cleanup can trigger events! */
+  (void)progress_meter(s->multi, &s->start, TRUE);
   curl_multi_cleanup(s->multi);
+  /* the timers live on the stack, take them out of the loop */
+  uv_close((uv_handle_t *)&uv.retry, NULL);
+  uv_close((uv_handle_t *)&uv.timeout, NULL);
+  uv_run(uv.loop, UV_RUN_NOWAIT);
 
 #if DEBUG_UV
   curl_mfprintf(tool_stderr, "DONE parallel_event -> %d, mcode=%d, "
@@ -1769,7 +1990,7 @@ static CURLcode check_finished(struct parastate *s)
     msg = curl_multi_info_read(s->multi, &rc);
     if(msg) {
       bool retry;
-      long delay;
+      uint32_t delay;
       struct per_transfer *ended;
       CURL *easy = msg->easy_handle;
       CURLcode tres = msg->data.result;
@@ -1782,15 +2003,16 @@ static CURLcode check_finished(struct parastate *s)
                        "in another transfer");
       }
       tres = post_per_transfer(ended, tres, &retry, &delay);
-      progress_finalize(ended); /* before it goes away */
       all_added--; /* one fewer added */
       checkmore = TRUE;
       if(retry) {
+        progress_reset_retry(ended);
         ended->added = FALSE; /* add it again */
-        /* we delay retries in full integer seconds only */
-        ended->startat = delay ? time(NULL) + (delay / 1000) : 0;
+        ended->retry_start = curlx_now();
+        ended->retry_delay_ms = delay;
       }
       else {
+        progress_finalize(ended); /* before it goes away */
         /* result receives this transfer's error unless the transfer was
            marked for abort due to a critical error in another transfer */
         if(tres && (!ended->abort || !result))
@@ -1864,8 +2086,19 @@ static CURLcode parallel_transfers(CURLSH *share)
   if(!s->multi)
     return CURLE_OUT_OF_MEMORY;
 
+  if(TRUE
+#ifdef DEBUGBUILD
+    && getenv("CURL_QUICK_EXIT")
+#endif
+    ) {
+    /* QUICK_EXIT allows for running threads to be detached and not
+     * joined. Preferably in non-debug runs. */
+    (void)curl_multi_setopt(s->multi, CURLMOPT_QUICK_EXIT, 1L);
+  }
   (void)curl_multi_setopt(s->multi, CURLMOPT_NOTIFYFUNCTION, mnotify);
   (void)curl_multi_setopt(s->multi, CURLMOPT_NOTIFYDATA, s);
+  (void)curl_multi_setopt(s->multi, CURLMOPT_MAX_HOST_CONNECTIONS, (long)
+                          global->parallel_host);
   (void)curl_multi_notify_enable(s->multi, CURLMNOTIFY_INFO_READ);
 
   result = add_parallel_transfers(s->multi, s->share,
@@ -1887,6 +2120,7 @@ static CURLcode parallel_transfers(CURLSH *share)
 
   if(all_added) {
     while(!s->mcode && (s->still_running || s->more_transfers)) {
+      int poll_ms = 1000;
       /* If stopping prematurely (eg due to a --fail-early condition) then
          signal that any transfers in the multi should abort (via progress
          callback). */
@@ -1902,8 +2136,21 @@ static CURLcode parallel_transfers(CURLSH *share)
           s->wrapitup_processed = TRUE;
         }
       }
+      else if(s->more_transfers) {
+        CURLcode result_transfer;
+        result_transfer = add_parallel_transfers(s->multi, s->share,
+                                                 &s->more_transfers,
+                                                 &s->added_transfers);
+        if(result_transfer) {
+          if(!s->result)
+            s->result = result_transfer;
+          break;
+        }
+      }
 
-      s->mcode = curl_multi_poll(s->multi, NULL, 0, 1000, NULL);
+      if(retry_wait_ms && (retry_wait_ms < poll_ms))
+        poll_ms = (int)retry_wait_ms; /* wake up for a delayed retry */
+      s->mcode = curl_multi_poll(s->multi, NULL, 0, poll_ms, NULL);
       if(!s->mcode)
         s->mcode = curl_multi_perform(s->multi, &s->still_running);
 
@@ -1946,7 +2193,7 @@ static CURLcode serial_transfers(CURLSH *share)
   }
   for(per = transfers; per;) {
     bool retry;
-    long delay_ms;
+    uint32_t delay_ms;
     bool bailout = FALSE;
     struct curltime start;
 
@@ -2024,8 +2271,7 @@ static CURLcode serial_transfers(CURLSH *share)
     }
   }
   if(returncode)
-    /* returncode errors have priority */
-    result = returncode;
+    result = returncode;  /* returncode errors have priority */
 
   if(result)
     single_transfer_cleanup();
@@ -2033,33 +2279,60 @@ static CURLcode serial_transfers(CURLSH *share)
   return result;
 }
 
-static CURLcode is_using_schannel(int *pusing)
+#ifdef _WIN32
+/* returns TRUE if using Schannel or if there is an error, passes back result
+   in 'resultp' */
+static bool win32_using_schannel(CURLcode *resultp)
 {
-  CURLcode result = CURLE_OK;
   static int using_schannel = -1; /* -1 = not checked
                                      0 = nope
                                      1 = yes */
+  *resultp = CURLE_OK;
   if(using_schannel == -1) {
-    CURL *curltls = curl_easy_init();
+    CURL *curl = curl_easy_init();
     /* The TLS backend remains, so keep the info */
     const struct curl_tlssessioninfo *tls_backend_info = NULL;
 
-    if(!curltls)
-      result = CURLE_OUT_OF_MEMORY;
+    if(!curl)
+      *resultp = CURLE_OUT_OF_MEMORY;
     else {
-      result = curl_easy_getinfo(curltls, CURLINFO_TLS_SSL_PTR,
-                                 &tls_backend_info);
-      if(!result)
+      *resultp = curl_easy_getinfo(curl, CURLINFO_TLS_SSL_PTR,
+                                   &tls_backend_info);
+      if(!*resultp)
         using_schannel =
           (tls_backend_info->backend == CURLSSLBACKEND_SCHANNEL);
     }
-    curl_easy_cleanup(curltls);
+    curl_easy_cleanup(curl);
+    if(*resultp)
+      return TRUE;
+  }
+  return using_schannel == 1;
+}
+
+static CURLcode win32_setup_certs(struct OperationConfig *config)
+{
+  if(!config->capath && !config->cacert) {
+#ifdef CURL_CA_SEARCH_SAFE
+    char *cacert = NULL;
+    FILE *cafile = tool_execpath("curl-ca-bundle.crt", &cacert);
+    if(cafile) {
+      curlx_fclose(cafile);
+      config->cacert = curlx_strdup(cacert);
+      if(!config->cacert)
+        return CURLE_OUT_OF_MEMORY;
+    }
+#elif !defined(CURL_WINDOWS_UWP) && !defined(CURL_DISABLE_CA_SEARCH)
+    CURLcode result = FindWin32CACert(config, TEXT("curl-ca-bundle.crt"));
     if(result)
       return result;
+#endif
   }
-  *pusing = using_schannel;
-  return result;
+  return CURLE_OK;
 }
+#else
+#define win32_setup_certs(x) CURLE_OK
+#define win32_using_schannel(x) FALSE
+#endif
 
 /* Set the CA cert locations specified in the environment. For Windows if no
  * environment-specified filename is found then check for CA bundle default
@@ -2075,70 +2348,47 @@ static CURLcode is_using_schannel(int *pusing)
 static CURLcode cacertpaths(struct OperationConfig *config)
 {
   char *env;
-  CURLcode result;
-  int using_schannel;
+  CURLcode result = CURLE_OK;
 
   if(!feature_ssl || config->cacert || config->capath ||
      (config->insecure_ok && (!config->doh_url || config->doh_insecure_ok)))
     return CURLE_OK;
 
-  result = is_using_schannel(&using_schannel);
-  if(result || using_schannel)
+  if(win32_using_schannel(&result))
     return result;
 
   env = curl_getenv("CURL_CA_BUNDLE");
   if(env) {
     config->cacert = curlx_strdup(env);
     curl_free(env);
-    if(!config->cacert) {
+    if(!config->cacert)
       result = CURLE_OUT_OF_MEMORY;
-      goto fail;
-    }
   }
   else {
     env = curl_getenv("SSL_CERT_DIR");
     if(env) {
       config->capath = curlx_strdup(env);
       curl_free(env);
-      if(!config->capath) {
+      if(!config->capath)
         result = CURLE_OUT_OF_MEMORY;
-        goto fail;
-      }
     }
-    env = curl_getenv("SSL_CERT_FILE");
-    if(env) {
-      config->cacert = curlx_strdup(env);
-      curl_free(env);
-      if(!config->cacert) {
-        result = CURLE_OUT_OF_MEMORY;
-        goto fail;
+    if(!result) {
+      env = curl_getenv("SSL_CERT_FILE");
+      if(env) {
+        config->cacert = curlx_strdup(env);
+        curl_free(env);
+        if(!config->cacert)
+          result = CURLE_OUT_OF_MEMORY;
       }
     }
   }
 
-#ifdef _WIN32
-  if(!env) {
-#ifdef CURL_CA_SEARCH_SAFE
-    char *cacert = NULL;
-    FILE *cafile = tool_execpath("curl-ca-bundle.crt", &cacert);
-    if(cafile) {
-      curlx_fclose(cafile);
-      config->cacert = curlx_strdup(cacert);
-      if(!config->cacert) {
-        result = CURLE_OUT_OF_MEMORY;
-        goto fail;
-      }
-    }
-#elif !defined(CURL_WINDOWS_UWP) && !defined(CURL_DISABLE_CA_SEARCH)
-    result = FindWin32CACert(config, TEXT("curl-ca-bundle.crt"));
-    if(result)
-      goto fail;
-#endif
+  if(!result)
+    result = win32_setup_certs(config);
+  if(result) {
+    curlx_safefree(config->capath);
+    curlx_safefree(config->cacert);
   }
-#endif
-  return CURLE_OK;
-fail:
-  Curl_safefree(config->capath);
   return result;
 }
 
@@ -2209,8 +2459,11 @@ static CURLcode run_all_transfers(CURLSH *share,
   /* cleanup if there are any left */
   for(per = transfers; per;) {
     bool retry;
-    long delay;
-    CURLcode result2 = post_per_transfer(per, result, &retry, &delay);
+    uint32_t delay;
+    CURLcode result2;
+    /* No further retries can be performed during final cleanup. */
+    per->retry_remaining = 0;
+    result2 = post_per_transfer(per, result, &retry, &delay);
     if(!result)
       /* do not overwrite the original error */
       result = result2;
@@ -2294,7 +2547,6 @@ CURLcode operate(int argc, argv_item_t argv[])
     if(found_curlrc) {
       /* After parse_args so notef knows the verbosity */
       notef("Read config file from '%s'", curlrc_path);
-      curlx_free(curlrc_path);
     }
     if(err) {
       result = CURLE_OK;
@@ -2331,7 +2583,7 @@ CURLcode operate(int argc, argv_item_t argv[])
     }
     else {
       if(global->libcurl) {
-        /* Initialise the libcurl source output */
+        /* Initialize the libcurl source output */
         result = easysrc_init();
       }
 
@@ -2392,7 +2644,7 @@ CURLcode operate(int argc, argv_item_t argv[])
         errorf("out of memory");
     }
   }
-
+  curlx_free(curlrc_path);
   varcleanup();
 
   return result;

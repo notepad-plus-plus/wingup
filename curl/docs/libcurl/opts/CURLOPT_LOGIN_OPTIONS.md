@@ -39,6 +39,10 @@ CURLOPT_LOGIN_OPTIONS(3) can be used to set protocol specific login options,
 such as the preferred authentication mechanism via "AUTH=NTLM" or "AUTH=*",
 and should be used in conjunction with the CURLOPT_USERNAME(3) option.
 
+With the GSS-API backend, libcurl does not select GSSAPI by default for SASL
+authentication when a non-empty password is provided with a domain-qualified
+username. Set this option to "AUTH=GSSAPI" to request GSSAPI explicitly.
+
 Since 8.2.0, IMAP supports the login option "AUTH=+LOGIN". With this option,
 curl uses the plain (not SASL) LOGIN IMAP command even if the server
 advertises SASL authentication. Care should be taken in using this option, as
@@ -50,6 +54,15 @@ option.
 
 Using this option multiple times makes the last set string override the
 previous ones. Set it to NULL to disable its use again.
+
+CURLOPT_LOGIN_OPTIONS(3) is a *login property*, it does not change the
+security context. This means that this option changes how the login happens
+when a connection is created, but it does not affect which connections libcurl
+can reuse. libcurl may reuse a connection that was set up with a different
+options string; a different options string does not by itself prevent reuse.
+Connection reuse still depends on other connection properties matching, such
+as the protocol, hostname, port number, credentials and other settings that
+affect the connection.
 
 # DEFAULT
 

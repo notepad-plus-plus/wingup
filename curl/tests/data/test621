@@ -3,11 +3,9 @@
 <info>
 <keywords>
 SCP
-FAILURE
 </keywords>
 </info>
 
-# Client-side
 <client>
 <server>
 scp
@@ -24,7 +22,6 @@ for ssh test
 </file>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <stdout>
 Test data

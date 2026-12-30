@@ -40,7 +40,7 @@ BEGIN {
         exerunner
         subtextfile
         subchars
-        subbase64
+        subfuncs
         subnewlines
         subsha256base64file
         substrippemfile
@@ -71,7 +71,7 @@ my @logmessages;  # array holding logged messages
 #
 # logmsg must only be called by one of the runner_* entry points and functions
 # called by them, or else logs risk being lost, since those are the only
-# functions that know about and will return buffered logs.
+# functions that know about and return buffered logs.
 sub logmsg {
     if(!scalar(@_)) {
         return;
@@ -86,7 +86,7 @@ sub logmsg {
 #######################################################################
 # Set the function to use for logging
 sub setlogfunc {
-    ($logfunc)=@_;
+    ($logfunc) = @_;
 }
 
 #######################################################################
@@ -101,7 +101,7 @@ sub clearlogs {
 
 sub includefile {
     my ($f, $text) = @_;
-    open(F, "<$f");
+    open(F, "<", $f);
     if($text) {
         binmode F, ':crlf';
     }
@@ -129,47 +129,48 @@ sub subchars {
     $$thing =~ s/%AMP/&/g;
 }
 
-sub subbase64 {
+sub repeatit {
+    my ($n, $d)=@_;
+    # decode %NN characters
+
+    $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
+    $n =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
+    return $d x $n;
+}
+
+sub hexit {
+    my ($d) = @_;
+    $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
+    return $d;
+}
+
+sub b64it {
+    my ($d) = @_;
+    # encode %NN characters
+    $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
+    my $enc = encode_base64($d, "");
+    # put the result into there
+    return $enc;
+}
+
+sub daysit {
+    my ($days) = @_;
+    # convert to now + given days in epoch seconds, align to a 60 second
+    # boundary. Then provide two alternatives.
+    my $now = time();
+    my $d = ($days * 24 * 3600) + $now + 30;
+    $d = int($d / 60) * 60;
+    my $d2 = $d + 60;
+    return "%alternatives[$d,$d2]";
+}
+
+sub subfuncs {
     my ($thing) = @_;
 
-    # cut out the base64 piece
-    while($$thing =~ s/%b64\[(.*?)\]b64%/%%B64%%/i) {
-        my $d = $1;
-        # encode %NN characters
-        $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-        my $enc = encode_base64($d, "");
-        # put the result into there
-        $$thing =~ s/%%B64%%/$enc/;
-    }
-    # hex decode
-    while($$thing =~ s/%hex\[(.*?)\]hex%/%%HEX%%/i) {
-        # decode %NN characters
-        my $d = $1;
-        $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-        $$thing =~ s/%%HEX%%/$d/;
-    }
-    # repeat
-    while($$thing =~ s/%repeat\[(\d+) x (.*?)\]%/%%REPEAT%%/i) {
-        # decode %NN characters
-        my ($d, $n) = ($2, $1);
-        $d =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-        $n =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/eg;
-        my $all = $d x $n;
-        $$thing =~ s/%%REPEAT%%/$all/;
-    }
-
-    # days
-    while($$thing =~ s/%days\[(.*?)\]/%%DAYS%%/i) {
-        # convert to now + given days in epoch seconds, align to a 60 second
-        # boundary. Then provide two alternatives.
-        my $now = time();
-        my $d = ($1 * 24 * 3600) + $now + 30;
-        $d = int($d/60) * 60;
-        my $d2 = $d + 60;
-        $$thing =~ s/%%DAYS%%/%alternatives[$d,$d2]/;
-    }
-
-    # include a file
+    $$thing =~ s/%b64\[(.*?)\]b64%/b64it($1)/eg;
+    $$thing =~ s/%hex\[(.*?)\]hex%/hexit($1)/eg;
+    $$thing =~ s/%repeat\[(\d+) x (.*?)\]%/repeatit($1, $2)/eg;
+    $$thing =~ s/%days\[(.*?)\]/daysit($1)/eg;
     $$thing =~ s/%include ([^%]*)%[\n\r]+/includefile($1, 0)/ge;
 }
 
@@ -195,7 +196,7 @@ sub subnewlines {
     }
     else {
         if(($$thing =~ /^\n\z/) && $prevupdate) {
-            # if there is a blank link after a line we update, we hope it is
+            # if there is a blank line after a line we update, we hope it is
             # the empty line following headers
             $$thing =~ s/\x0a/\x0d\x0a/;
         }
@@ -207,7 +208,7 @@ sub subnewlines {
 # Run the application under test and return its return code
 #
 sub runclient {
-    my ($cmd)=@_;
+    my ($cmd) = @_;
     my $ret = system($cmd);
     print "CMD ($ret): $cmd\n" if($verbose && !$torture);
     return $ret;
@@ -222,11 +223,11 @@ sub runclient {
 # Run the application under test and return its stdout
 #
 sub runclientoutput {
-    my ($cmd)=@_;
-    return `$cmd 2>$dev_null`;
+    my ($cmd) = @_;
+    return qx($cmd 2>$dev_null);
 
 # This is one way to test curl on a remote machine
-#    my @out = `ssh $CLIENTIP cd \'$pwd\' \\; \'$cmd\'`;
+#    my @out = qx(ssh $CLIENTIP cd \'$pwd\' \\; \'$cmd\');
 #    sleep 2;    # time to allow the NFS server to be updated
 #    return @out;
 }
@@ -243,7 +244,7 @@ sub exerunner {
 
 sub get_sha256_base64 {
     my ($file_path) = @_;
-    return encode_base64(sha256(do { local $/; open my $fh, '<:raw', $file_path or die $!; <$fh> }), "");
+    return encode_base64(sha256(do { local $/; open(my $fh, '<:raw', $file_path) or die $!; <$fh> }), "");
 }
 
 sub subsha256base64file {
@@ -260,7 +261,7 @@ sub subsha256base64file {
 
 sub get_file_content {
     my ($file_path) = @_;
-    my $content = do { local $/; open my $fh, '<', $file_path or die $!; <$fh> };
+    my $content = do { local $/; open(my $fh, '<', $file_path) or die $!; <$fh> };
     $content =~ s/(^|-----END .*?-----[\r\n]?)(.*?)(-----BEGIN .*?-----|$)/$1$3/gs;
     $content =~ s/\r\n/\n/g;
     chomp($content);

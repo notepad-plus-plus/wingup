@@ -54,11 +54,10 @@ int main(void)
         if(!auth)
           printf("No auth available, perhaps no 401?\n");
         else {
-          printf("%s%s%s%s\n",
-                 auth & CURLAUTH_BASIC ? "Basic " : "",
-                 auth & CURLAUTH_DIGEST ? "Digest " : "",
-                 auth & CURLAUTH_NEGOTIATE ? "Negotiate " : "",
-                 auth % CURLAUTH_NTLM ? "NTLM " : "");
+          printf("%s%s%s\n",
+                 (unsigned long)auth & CURLAUTH_BASIC ? "Basic " : "",
+                 (unsigned long)auth & CURLAUTH_DIGEST ? "Digest " : "",
+                 (unsigned long)auth & CURLAUTH_NEGOTIATE ? "Negotiate " : "");
         }
       }
     }

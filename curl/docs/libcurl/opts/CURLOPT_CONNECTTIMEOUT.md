@@ -56,6 +56,10 @@ This option may cause libcurl to use the SIGALRM signal to timeout system
 calls on builds not using asynch DNS. In Unix-like systems, this might cause
 signals to be used unless CURLOPT_NOSIGNAL(3) is set.
 
+## Connection Phase
+
+See CURLOPT_CONNECTTIMEOUT_MS(3) for details.
+
 # DEFAULT
 
 300
@@ -69,12 +73,14 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com");
 
     /* complete connection within 10 seconds */
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
 
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
   }
 }
 ~~~

@@ -8,16 +8,15 @@ LIST
 wildcardmatch
 ftplistparser
 flaky
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data>
 </data>
 </reply>
 
-# Client-side
 <client>
 <server>
 ftp
@@ -26,7 +25,7 @@ ftp
 lib574
 </tool>
 <name>
-FTP wildcard download - changed fnmatch, 2x perform (DOS LIST response)
+FTP wildcard download - changed fnmatch, 2x perform (DOS LIST)
 </name>
 <command>
 "ftp://%HOSTIP:%FTPPORT/fully_simulated/DOS/*.txt"
@@ -34,7 +33,6 @@ FTP wildcard download - changed fnmatch, 2x perform (DOS LIST response)
 </client>
 
 ############################################
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 0
@@ -78,7 +76,6 @@ EPSV
 RETR file.txt
 EPSV
 RETR someothertext.txt
-QUIT
 </protocol>
 <stdout>
 This file should have permissions 444

@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 #***************************************************************************
 #                                  _   _ ____  _
 #  Project                     ___| | | |  _ \| |
@@ -32,9 +31,22 @@ import os
 import re
 import sys
 from statistics import mean
-from typing import Dict, Any, Optional, List
+from typing import Any, Dict, List, Optional
 
-from testenv import Env, Httpd, CurlClient, Caddy, ExecResult, NghttpxQuic, RunProfile, Dante
+from testenv import (
+    Caddy,
+    CurlClient,
+    Dante,
+    Env,
+    ExecResult,
+    H2oServer,
+    Httpd,
+    LocalClient,
+    NghttpxQuic,
+    RunProfile,
+    VsFTPD,
+    WsServer,
+)
 
 log = logging.getLogger(__name__)
 
@@ -46,52 +58,50 @@ class ScoreCardError(Exception):
 class Card:
     @classmethod
     def fmt_ms(cls, tval):
-        return f'{int(tval*1000)} ms' if tval >= 0 else '--'
+        return f'{int(tval * 1000)} ms' if tval >= 0 else '--'
 
     @classmethod
     def fmt_size(cls, val):
-        if val >= (1024*1024*1024):
-            return f'{val / (1024*1024*1024):0.000f}GB'
-        elif val >= (1024 * 1024):
-            return f'{val / (1024*1024):0.000f}MB'
-        elif val >= 1024:
+        if val >= (1024 * 1024 * 1024):
+            return f'{val / (1024 * 1024 * 1024):0.000f}GB'
+        if val >= (1024 * 1024):
+            return f'{val / (1024 * 1024):0.000f}MB'
+        if val >= 1024:
             return f'{val / 1024:0.000f}KB'
-        else:
-            return f'{val:0.000f}B'
+        return f'{val:0.000f}B'
 
     @classmethod
     def fmt_mbs(cls, val):
         if val is None or val < 0:
             return '--'
-        if val >= (1024*1024):
-            return f'{val/(1024*1024):.3g} MB/s'
-        elif val >= 1024:
+        if val >= (1024 * 1024 * 1024):
+            return f'{val / (1024 * 1024 * 1024):.3g} GB/s'
+        if val >= (1024 * 1024):
+            return f'{val / (1024 * 1024):.3g} MB/s'
+        if val >= 1024:
             return f'{val / 1024:.3g} KB/s'
-        else:
-            return f'{val:.3g} B/s'
+        return f'{val:.3g} B/s'
 
     @classmethod
     def fmt_speed(cls, val):
         if val is None or val < 0:
             return '--'
-        if val >= (10*1024*1024):
-            return f'{(val/(1024*1024)):.3f} MB/s'
-        elif val >= (10*1024):
-            return f'{val/1024:.3f} KB/s'
-        else:
-            return f'{val:.3f} B/s'
+        if val >= (10 * 1024 * 1024):
+            return f'{val / (1024 * 1024):.3f} MB/s'
+        if val >= (10 * 1024):
+            return f'{val / 1024:.3f} KB/s'
+        return f'{val:.3f} B/s'
 
     @classmethod
     def fmt_speed_result(cls, val, limit):
         if val is None or val < 0:
             return '--'
         pct = ((val / limit) * 100) - 100
-        if val >= (10*1024*1024):
-            return f'{(val/(1024*1024)):.3f} MB/s, {pct:+.1f}%'
-        elif val >= (10*1024):
-            return f'{val/1024:.3f} KB/s, {pct:+.1f}%'
-        else:
-            return f'{val:.3f} B/s, {pct:+.1f}%'
+        if val >= (10 * 1024 * 1024):
+            return f'{val / (1024 * 1024):.3f} MB/s, {pct:+.1f}%'
+        if val >= (10 * 1024):
+            return f'{val / 1024:.3f} KB/s, {pct:+.1f}%'
+        return f'{val:.3f} B/s, {pct:+.1f}%'
 
     @classmethod
     def fmt_reqs(cls, val):
@@ -99,40 +109,40 @@ class Card:
 
     @classmethod
     def mk_mbs_cell(cls, samples, profiles, errors):
-        val = mean(samples) if len(samples) else -1
+        val = mean(samples) if samples else -1
         cell = {
             'val': val,
-            'sval': Card.fmt_mbs(val) if val >= 0 else '--',
+            'sval': cls.fmt_mbs(val) if val >= 0 else '--',
         }
-        if len(profiles):
+        if profiles:
             cell['stats'] = RunProfile.AverageStats(profiles)
-        if len(errors):
+        if errors:
             cell['errors'] = errors
         return cell
 
     @classmethod
     def mk_speed_cell(cls, samples, profiles, errors, limit):
-        val = mean(samples) if len(samples) else -1
+        val = mean(samples) if samples else -1
         cell = {
             'val': val,
-            'sval': Card.fmt_speed_result(val, limit) if val >= 0 else '--',
+            'sval': cls.fmt_speed_result(val, limit) if val >= 0 else '--',
         }
-        if len(profiles):
+        if profiles:
             cell['stats'] = RunProfile.AverageStats(profiles)
-        if len(errors):
+        if errors:
             cell['errors'] = errors
         return cell
 
     @classmethod
     def mk_reqs_cell(cls, samples, profiles, errors):
-        val = mean(samples) if len(samples) else -1
+        val = mean(samples) if samples else -1
         cell = {
             'val': val,
-            'sval': Card.fmt_reqs(val) if val >= 0 else '--',
+            'sval': cls.fmt_reqs(val) if val >= 0 else '--',
         }
-        if len(profiles):
+        if profiles:
             cell['stats'] = RunProfile.AverageStats(profiles)
-        if len(errors):
+        if errors:
             cell['errors'] = errors
         return cell
 
@@ -140,7 +150,7 @@ class Card:
     def parse_size(cls, s):
         m = re.match(r'(\d+)(mb|kb|gb)?', s, re.IGNORECASE)
         if m is None:
-            raise Exception(f'unrecognized size: {s}')
+            raise ScoreCardError(f'unrecognized size: {s}')
         size = int(m.group(1))
         if not m.group(2):
             pass
@@ -170,15 +180,15 @@ class Card:
             print(f'  {"Host":<17} {"Connect":>12} {"Handshake":>12} '
                   f'{"Connect":>12} {"Handshake":>12}     {"Errors":<20}')
             for key, val in score["handshakes"].items():
-                print(f'  {key:<17} {Card.fmt_ms(val["ipv4-connect"]):>12} '
-                      f'{Card.fmt_ms(val["ipv4-handshake"]):>12} '
-                      f'{Card.fmt_ms(val["ipv6-connect"]):>12} '
-                      f'{Card.fmt_ms(val["ipv6-handshake"]):>12}     '
+                print(f'  {key:<17} {cls.fmt_ms(val["ipv4-connect"]):>12} '
+                      f'{cls.fmt_ms(val["ipv4-handshake"]):>12} '
+                      f'{cls.fmt_ms(val["ipv6-connect"]):>12} '
+                      f'{cls.fmt_ms(val["ipv6-handshake"]):>12}     '
                       f'{"/".join(val["ipv4-errors"] + val["ipv6-errors"]):<20}'
                       )
         for name in ['downloads', 'uploads', 'requests']:
             if name in score:
-                Card.print_score_table(score[name])
+                cls.print_score_table(score[name])
 
     @classmethod
     def print_score_table(cls, score):
@@ -189,7 +199,7 @@ class Card:
         errors = []
         col_has_stats = []
         for idx, col in enumerate(cols):
-            cellw = max([len(r[idx]["sval"]) for r in rows])
+            cellw = max(len(r[idx]["sval"]) for r in rows)
             colw.append(max(cellw, len(col)))
             col_has_stats.append(False)
             for row in rows:
@@ -203,21 +213,21 @@ class Card:
                 print(f'  {col:>{colw[idx]}} {"[cpu/rss]":<{statw}}', end='')
             else:
                 print(f'  {col:>{colw[idx]}}', end='')
-        print('')
+        print()
         for row in rows:
             for idx, cell in enumerate(row):
                 print(f'  {cell["sval"]:>{colw[idx]}}', end='')
                 if col_has_stats[idx]:
                     if 'stats' in cell:
                         s = f'[{cell["stats"]["cpu"]:>.1f}%' \
-                            f'/{Card.fmt_size(cell["stats"]["rss"])}]'
+                            f'/{cls.fmt_size(cell["stats"]["rss-max"])}]'
                     else:
                         s = ''
                     print(f' {s:<{statw}}', end='')
                 if 'errors' in cell:
                     errors.extend(cell['errors'])
-            print('')
-        if len(errors):
+            print()
+        if errors:
             print(f'Errors: {errors}')
 
 
@@ -227,6 +237,7 @@ class ScoreRunner:
                  protocol: str,
                  server_descr: str,
                  server_port: int,
+                 domain: str,
                  verbose: int,
                  curl_verbose: int,
                  download_parallel: int = 0,
@@ -235,6 +246,7 @@ class ScoreRunner:
                  with_flame: bool = False,
                  socks_args: Optional[List[str]] = None,
                  limit_rate: Optional[str] = None,
+                 http_plain: bool = False,
                  suppress_cl: bool = False):
         self.verbose = verbose
         self.env = env
@@ -242,6 +254,7 @@ class ScoreRunner:
         self.server_descr = server_descr
         self.server_addr = server_addr
         self.server_port = server_port
+        self._domain = domain
         self._silent_curl = not curl_verbose
         self._download_parallel = download_parallel
         self._upload_parallel = upload_parallel
@@ -249,21 +262,33 @@ class ScoreRunner:
         self._socks_args = socks_args
         self._limit_rate_num = 0
         self._limit_rate = limit_rate
+        self._http_plain = http_plain
+        if self.protocol in ['http/1.1', 'h2', 'h3']:
+            self._scheme = 'http' if http_plain else 'https'
+            self._alpn_proto = self.protocol
+        elif self.protocol == 'ws':
+            self._scheme = 'ws'
+            self._alpn_proto = 'http/1.1'
+        elif self.protocol in ['ftp', 'ftps']:
+            self._scheme = protocol
+            self._alpn_proto = None
+        else:
+            raise ScoreCardError(f'unknown protocol {self.protocol}')
         if self._limit_rate:
             m = re.match(r'(\d+(\.\d+)?)([gmkb])?', self._limit_rate.lower())
             if not m:
-                raise Exception(f'unrecognised limit-rate: {self._limit_rate}')
+                raise ScoreCardError(f'unrecognised limit-rate: {self._limit_rate}')
             self._limit_rate_num = float(m.group(1))
             if m.group(3) == 'g':
-                self._limit_rate_num *= (1024*1024*1024)
+                self._limit_rate_num *= 1024 * 1024 * 1024
             elif m.group(3) == 'm':
-                self._limit_rate_num *= (1024*1024)
+                self._limit_rate_num *= 1024 * 1024
             elif m.group(3) == 'k':
-                self._limit_rate_num *= (1024)
+                self._limit_rate_num *= 1024
             elif m.group(3) == 'b':
                 pass
             else:
-                raise Exception(f'unrecognised limit-rate: {self._limit_rate}')
+                raise ScoreCardError(f'unrecognised limit-rate: {self._limit_rate}')
         self.suppress_cl = suppress_cl
 
     def info(self, msg):
@@ -295,7 +320,7 @@ class ScoreRunner:
                     curl = self.mk_curl_client()
                     args = [
                         '--http3-only' if self.protocol == 'h3' else '--http2',
-                        f'--{ipv}', f'https://{authority}/'
+                        f'--{ipv}', f'{self._scheme}://{authority}/'
                     ]
                     r = curl.run_direct(args=args, with_stats=True)
                     if r.exit_code == 0 and len(r.stats) == 1:
@@ -304,9 +329,9 @@ class ScoreRunner:
                     else:
                         errors.append(f'exit={r.exit_code}')
                     props[authority][f'{ipv}-connect'] = mean(c_samples) \
-                        if len(c_samples) else -1
+                        if c_samples else -1
                     props[authority][f'{ipv}-handshake'] = mean(hs_samples) \
-                        if len(hs_samples) else -1
+                        if hs_samples else -1
                     props[authority][f'{ipv}-errors'] = errors
             self.info('ok.\n')
         return props
@@ -330,7 +355,7 @@ class ScoreRunner:
                 self._make_docs_file(docs_dir=server_docs,
                                      fname=fname, fsize=fsize)
         self._make_docs_file(docs_dir=server_docs,
-                             fname='reqs10.data', fsize=10*1024)
+                             fname='reqs10.data', fsize=10 * 1024)
 
     def _check_downloads(self, r: ExecResult, count: int):
         error = ''
@@ -338,9 +363,15 @@ class ScoreRunner:
             error += f'exit={r.exit_code} '
         if r.exit_code != 0 or len(r.stats) != count:
             error += f'stats={len(r.stats)}/{count} '
-        fails = [s for s in r.stats if s['response_code'] != 200]
+        if self.protocol in ['ftp', 'ftps']:
+            exp_resp = 226
+        elif self.protocol == 'ws':
+            exp_resp = 101
+        else:
+            exp_resp = 200
+        fails = [s for s in r.stats if s['response_code'] != exp_resp]
         if len(fails) > 0:
-            error += f'{len(fails)} failed'
+            error += f'{len(fails)} failed, {fails}'
         return error if len(error) > 0 else None
 
     def dl_single(self, url: str, nsamples: int = 1):
@@ -351,7 +382,7 @@ class ScoreRunner:
         self.info('single...')
         for _ in range(nsamples):
             curl = self.mk_curl_client()
-            r = curl.http_download(urls=[url], alpn_proto=self.protocol,
+            r = curl.http_download(urls=[url], alpn_proto=self._alpn_proto,
                                    no_save=True, with_headers=False,
                                    with_profile=True,
                                    limit_rate=self._limit_rate)
@@ -359,17 +390,16 @@ class ScoreRunner:
             if err:
                 errors.append(err)
             elif self._limit_rate:
-                total_speed = sum([s['speed_download'] for s in r.stats])
+                total_speed = sum(s['speed_download'] for s in r.stats)
                 samples.append(total_speed / len(r.stats))
                 profiles.append(r.profile)
             else:
-                total_size = sum([s['size_download'] for s in r.stats])
+                total_size = sum(s['size_download'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         if self._limit_rate:
             return Card.mk_speed_cell(samples, profiles, errors, self._limit_rate_num)
-        else:
-            return Card.mk_mbs_cell(samples, profiles, errors)
+        return Card.mk_mbs_cell(samples, profiles, errors)
 
     def dl_serial(self, url: str, count: int, nsamples: int = 1):
         samples = []
@@ -379,7 +409,7 @@ class ScoreRunner:
         self.info('serial...')
         for _ in range(nsamples):
             curl = self.mk_curl_client()
-            r = curl.http_download(urls=[url], alpn_proto=self.protocol,
+            r = curl.http_download(urls=[url], alpn_proto=self._alpn_proto,
                                    no_save=True,
                                    with_headers=False,
                                    with_profile=True,
@@ -388,17 +418,16 @@ class ScoreRunner:
             if err:
                 errors.append(err)
             elif self._limit_rate:
-                total_speed = sum([s['speed_download'] for s in r.stats])
+                total_speed = sum(s['speed_download'] for s in r.stats)
                 samples.append(total_speed / len(r.stats))
                 profiles.append(r.profile)
             else:
-                total_size = sum([s['size_download'] for s in r.stats])
+                total_size = sum(s['size_download'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         if self._limit_rate:
             return Card.mk_speed_cell(samples, profiles, errors, self._limit_rate_num)
-        else:
-            return Card.mk_mbs_cell(samples, profiles, errors)
+        return Card.mk_mbs_cell(samples, profiles, errors)
 
     def dl_parallel(self, url: str, count: int, nsamples: int = 1):
         samples = []
@@ -409,7 +438,7 @@ class ScoreRunner:
         self.info('parallel...')
         for _ in range(nsamples):
             curl = self.mk_curl_client()
-            r = curl.http_download(urls=[url], alpn_proto=self.protocol,
+            r = curl.http_download(urls=[url], alpn_proto=self._alpn_proto,
                                    no_save=True,
                                    with_headers=False,
                                    with_profile=True,
@@ -422,23 +451,22 @@ class ScoreRunner:
             if err:
                 errors.append(err)
             elif self._limit_rate:
-                total_speed = sum([s['speed_download'] for s in r.stats])
+                total_speed = sum(s['speed_download'] for s in r.stats)
                 samples.append(total_speed / len(r.stats))
                 profiles.append(r.profile)
             else:
-                total_size = sum([s['size_download'] for s in r.stats])
+                total_size = sum(s['size_download'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         if self._limit_rate:
             return Card.mk_speed_cell(samples, profiles, errors, self._limit_rate_num)
-        else:
-            return Card.mk_mbs_cell(samples, profiles, errors)
+        return Card.mk_mbs_cell(samples, profiles, errors)
 
     def downloads(self, count: int, fsizes: List[int], meta: Dict[str, Any]) -> Dict[str, Any]:
         nsamples = meta['samples']
         max_parallel = self._download_parallel if self._download_parallel > 0 else count
         cols = ['size']
-        if not self._download_parallel:
+        if not self._download_parallel or count == 1:
             cols.append('single')
             if count > 1:
                 cols.append(f'serial({count})')
@@ -454,7 +482,10 @@ class ScoreRunner:
                 'sval': Card.fmt_size(fsize)
             }]
             self.info(f'{row[0]["sval"]} downloads...')
-            url = f'https://{self.env.domain1}:{self.server_port}/score{row[0]["sval"]}.data'
+            if self.protocol == 'ws':
+                url = f'{self._scheme}://{self._domain}:{self.server_port}/{row[0]["sval"]}'
+            else:
+                url = f'{self._scheme}://{self._domain}:{self.server_port}/score{row[0]["sval"]}.data'
             if 'single' in cols:
                 row.append(self.dl_single(url=url, nsamples=nsamples))
             if count > 1:
@@ -466,7 +497,7 @@ class ScoreRunner:
         if self._limit_rate:
             title = f'Download Speed ({self.protocol}), limit={Card.fmt_speed(self._limit_rate_num)}, from {meta["server"]}'
         else:
-            title = f'Downloads ({self.protocol})from {meta["server"]}'
+            title = f'Downloads ({self.protocol}) from {meta["server"]}'
         if self._socks_args:
             title += f' via {self._socks_args}'
         return {
@@ -485,73 +516,99 @@ class ScoreRunner:
             error += f'exit={r.exit_code} '
         if r.exit_code != 0 or len(r.stats) != count:
             error += f'stats={len(r.stats)}/{count} '
-        fails = [s for s in r.stats if s['response_code'] != 200]
+        if self.protocol in ['ftp', 'ftps']:
+            exp_resp = 226
+        else:
+            exp_resp = 200
+        fails = [s for s in r.stats if s['response_code'] != exp_resp]
         if len(fails) > 0:
             error += f'{len(fails)} failed'
         for f in fails:
             error += f'[{f["response_code"]}]'
         return error if len(error) > 0 else None
 
-    def ul_single(self, url: str, fpath: str, nsamples: int = 1):
+    def ul_run(self, url, count, fsize, fpath, xargs=None):
+        if self.protocol == 'ws':
+            frame_size = 16384
+            nframes = max(fsize / frame_size, 1)
+            url = f'ws://localhost:{self.server_port}/'
+            client = LocalClient(env=self.env, name='cli_ws_data')
+            if not client.exists():
+                raise ScoreCardError(f'example client not built: {client.name}')
+            r = client.run(args=['-1', '-c', str(nframes), '-m', str(frame_size), url],
+                           with_profile=True)
+            if r.exit_code == 0:
+                r.set_stats([{
+                    'size_upload': fsize,
+                    'response_code': 200,
+                }])
+            return r
+
+        curl = self.mk_curl_client()
+        if self.protocol in ['ftp', 'ftps']:
+            return curl.ftp_upload(urls=[url], fupload=f'{fpath}',
+                                   with_stats=True, with_profile=True)
+
+        return curl.http_put(urls=[url], fdata=fpath, alpn_proto=self._alpn_proto,
+                             with_headers=False, with_profile=True,
+                             suppress_cl=self.suppress_cl,
+                             extra_args=xargs)
+
+    def ul_single(self, url: str, fsize: int, fpath: str, nsamples: int = 1):
         samples = []
         errors = []
         profiles = []
         self.info('single...')
         for _ in range(nsamples):
-            curl = self.mk_curl_client()
-            r = curl.http_put(urls=[url], fdata=fpath, alpn_proto=self.protocol,
-                              with_headers=False, with_profile=True,
-                              suppress_cl=self.suppress_cl)
+            r = self.ul_run(url, 1, fsize, fpath)
             err = self._check_uploads(r, 1)
             if err:
                 errors.append(err)
             else:
-                total_size = sum([s['size_upload'] for s in r.stats])
+                total_size = sum(s['size_upload'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         return Card.mk_mbs_cell(samples, profiles, errors)
 
-    def ul_serial(self, url: str, fpath: str, count: int, nsamples: int = 1):
+    def ul_serial(self, url: str, fsize: int, fpath: str, count: int, nsamples: int = 1):
         samples = []
         errors = []
         profiles = []
-        url = f'{url}?id=[0-{count - 1}]'
+        if self.protocol in ['ftp', 'ftps']:
+            url = f'{url}upload-serial-{fsize}-[0-{count - 1}]'
+        else:
+            url = f'{url}?id=[0-{count - 1}]'
         self.info('serial...')
         for _ in range(nsamples):
-            curl = self.mk_curl_client()
-            r = curl.http_put(urls=[url], fdata=fpath, alpn_proto=self.protocol,
-                              with_headers=False, with_profile=True,
-                              suppress_cl=self.suppress_cl)
+            r = self.ul_run(url, count, fsize, fpath)
             err = self._check_uploads(r, count)
             if err:
                 errors.append(err)
             else:
-                total_size = sum([s['size_upload'] for s in r.stats])
+                total_size = sum(s['size_upload'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         return Card.mk_mbs_cell(samples, profiles, errors)
 
-    def ul_parallel(self, url: str, fpath: str, count: int, nsamples: int = 1):
+    def ul_parallel(self, url: str, fsize: int, fpath: str, count: int, nsamples: int = 1):
         samples = []
         errors = []
         profiles = []
-        max_parallel = self._download_parallel if self._download_parallel > 0 else count
-        url = f'{url}?id=[0-{count - 1}]'
+        max_parallel = self._upload_parallel if self._upload_parallel > 0 else count
+        if self.protocol in ['ftp', 'ftps']:
+            url = f'{url}upload-parallel-{fsize}-[0-{count - 1}]'
+        else:
+            url = f'{url}?id=[0-{count - 1}]'
         self.info('parallel...')
         for _ in range(nsamples):
-            curl = self.mk_curl_client()
-            r = curl.http_put(urls=[url], fdata=fpath, alpn_proto=self.protocol,
-                              with_headers=False, with_profile=True,
-                              suppress_cl=self.suppress_cl,
-                              extra_args=[
-                                   '--parallel',
-                                   '--parallel-max', str(max_parallel),
-                              ])
+            r = self.ul_run(url, count, fsize, fpath, xargs=[
+                '--parallel', '--parallel-max', str(max_parallel),
+            ])
             err = self._check_uploads(r, count)
             if err:
                 errors.append(err)
             else:
-                total_size = sum([s['size_upload'] for s in r.stats])
+                total_size = sum(s['size_upload'] for s in r.stats)
                 samples.append(total_size / r.duration.total_seconds())
                 profiles.append(r.profile)
         return Card.mk_mbs_cell(samples, profiles, errors)
@@ -576,16 +633,18 @@ class ScoreRunner:
                 'sval': Card.fmt_size(fsize)
             }]
             self.info(f'{row[0]["sval"]} uploads...')
-            url = f'https://{self.env.domain1}:{self.server_port}/curltest/put'
+            if self._scheme in ['ftp', 'ftps']:
+                url = f'{self._scheme}://{self._domain}:{self.server_port}/'
+            else:
+                url = f'{self._scheme}://{self._domain}:{self.server_port}/curltest/put'
             fname = f'upload{row[0]["sval"]}.data'
-            fpath = self._make_docs_file(docs_dir=self.env.gen_dir,
-                                         fname=fname, fsize=fsize)
+            fpath = self._make_docs_file(docs_dir=self.env.gen_dir, fname=fname, fsize=fsize)
             if run_single:
-                row.append(self.ul_single(url=url, fpath=fpath, nsamples=nsamples))
+                row.append(self.ul_single(url=url, fsize=fsize, fpath=fpath, nsamples=nsamples))
             if run_serial:
-                row.append(self.ul_serial(url=url, fpath=fpath, count=count, nsamples=nsamples))
+                row.append(self.ul_serial(url=url, fsize=fsize, fpath=fpath, count=count, nsamples=nsamples))
             if run_parallel:
-                row.append(self.ul_parallel(url=url, fpath=fpath, count=count, nsamples=nsamples))
+                row.append(self.ul_parallel(url=url, fsize=fsize, fpath=fpath, count=count, nsamples=nsamples))
             rows.append(row)
             self.info('done.\n')
         title = f'Uploads to {meta["server"]}'
@@ -616,36 +675,42 @@ class ScoreRunner:
         self.info(f'{max_parallel}...')
         for _ in range(nsamples):
             curl = self.mk_curl_client()
-            r = curl.http_download(urls=[url], alpn_proto=self.protocol, no_save=True,
+            r = curl.http_download(urls=[url], alpn_proto=self._alpn_proto, no_save=True,
                                    with_headers=False, with_profile=True,
                                    with_stats=False, extra_args=extra_args)
             if r.exit_code != 0:
                 errors.append(f'exit={r.exit_code}')
             else:
+                if self.protocol in ['ftp', 'ftps']:
+                    exp_resp = 226
+                else:
+                    exp_resp = 200
                 samples.append(count / r.duration.total_seconds())
-                non_200s = 0
+                failures = 0
                 for line in r.stdout.splitlines():
-                    if not line.startswith('200,'):
-                        non_200s += 1
-                if non_200s > 0:
-                    errors.append(f'responses != 200: {non_200s}')
+                    if not line.startswith(f'{exp_resp},'):
+                        failures += 1
+                if failures > 0:
+                    errors.append(f'responses != {exp_resp}: {failures}')
             profiles.append(r.profile)
         return Card.mk_reqs_cell(samples, profiles, errors)
 
     def requests(self, count: int, meta: Dict[str, Any]) -> Dict[str, Any]:
-        url = f'https://{self.env.domain1}:{self.server_port}/reqs10.data'
-        fsize = 10*1024
+        url = f'{self._scheme}://{self._domain}:{self.server_port}/reqs10.data'
+        fsize = 10 * 1024
         cols = ['size', 'total']
         rows = []
         mparallel = meta['request_parallels']
         cols.extend([f'{mp} max' for mp in mparallel])
-        row = [{
-            'val': fsize,
-            'sval': Card.fmt_size(fsize)
-        },{
-            'val': count,
-            'sval': f'{count}',
-        }]
+        row = [
+                {
+                    'val': fsize,
+                    'sval': Card.fmt_size(fsize)
+                }, {
+                    'val': count,
+                    'sval': f'{count}',
+                }
+        ]
         self.info('requests, max parallel...')
         row.extend([self.do_requests(url=url, count=count,
                                      max_parallel=mp, nsamples=meta["samples"])
@@ -671,12 +736,12 @@ class ScoreRunner:
               uploads: Optional[List[int]] = None,
               upload_count: int = 50,
               req_count=5000,
-              request_parallels=None,
+              request_parallels: Optional[List[int]] = None,
               nsamples: int = 1,
               requests: bool = True):
         self.info(f"scoring {self.protocol} against {self.server_descr}\n")
 
-        score = {
+        score: dict[str, Any] = {
             'meta': {
                 'curl_version': self.env.curl_version(),
                 'curl_V': self.env.curl_fullname(),
@@ -684,7 +749,7 @@ class ScoreRunner:
                 'os': self.env.curl_os(),
                 'server': self.server_descr,
                 'samples': nsamples,
-                'date': f'{datetime.datetime.now(tz=datetime.timezone.utc).isoformat()}',
+                'date': f'{datetime.datetime.now(datetime.timezone.utc).isoformat()}',
             }
         }
         if self._limit_rate:
@@ -709,6 +774,12 @@ class ScoreRunner:
         elif self.protocol == 'h1' or self.protocol == 'http/1.1':
             score['meta']['protocol'] = 'http/1.1'
             score['meta']['implementation'] = 'native'
+        elif self.protocol == 'ws':
+            score['meta']['protocol'] = 'ws'
+            score['meta']['implementation'] = 'native'
+        elif self.protocol in ['ftp', 'ftps']:
+            score['meta']['protocol'] = self.protocol
+            score['meta']['implementation'] = 'vsftpd'
         else:
             raise ScoreCardError(f"unknown protocol: {self.protocol}")
 
@@ -728,20 +799,23 @@ class ScoreRunner:
                                             meta=score['meta'])
         if requests:
             if request_parallels is None:
-                request_parallels = [1, 6, 25, 50, 100, 300]
+                if self.protocol in ['ftp', 'ftps']:
+                    request_parallels = [1, 6, 25, 50]
+                else:
+                    request_parallels = [1, 6, 25, 50, 100, 300]
             score['meta']['request_parallels'] = request_parallels
             score['requests'] = self.requests(count=req_count, meta=score['meta'])
         return score
 
 
 def run_score(args, protocol):
-    if protocol not in ['http/1.1', 'h1', 'h2', 'h3']:
+    if protocol not in ['http/1.1', 'h1', 'h2', 'h3', 'ws', 'ftp', 'ftps']:
         sys.stderr.write(f'ERROR: protocol "{protocol}" not known to scorecard\n')
         sys.exit(1)
     if protocol == 'h1':
         protocol = 'http/1.1'
 
-    handshakes = True
+    handshakes = protocol in ['http/1.1', 'h1', 'h2', 'h3']
     downloads = [1024 * 1024, 10 * 1024 * 1024, 100 * 1024 * 1024]
     if args.download_sizes is not None:
         downloads = []
@@ -757,10 +831,7 @@ def run_score(args, protocol):
     requests = True
     request_parallels = None
     if args.request_parallels:
-        request_parallels = []
-        for x in args.request_parallels:
-            request_parallels.extend([int(s) for s in x.split(',')])
-
+        request_parallels = [int(s) for x in args.request_parallels for s in x.split(',')]
 
     if args.downloads or args.uploads or args.requests or args.handshakes:
         handshakes = args.handshakes
@@ -770,22 +841,26 @@ def run_score(args, protocol):
             uploads = None
         requests = args.requests
 
-    test_httpd = protocol != 'h3'
-    test_caddy = protocol == 'h3'
-    if args.caddy or args.httpd:
-        test_caddy = args.caddy
-        test_httpd = args.httpd
-
     rv = 0
     env = Env()
     env.setup()
     env.test_timeout = None
 
+    test_httpd = protocol in ['http/1.1', 'h2']
+    test_h2o = protocol == 'h3' and env.have_h2o()
+    test_caddy = protocol == 'h3' and not test_h2o
+    if args.caddy or args.httpd or args.h2o:
+        test_caddy = args.caddy
+        test_httpd = args.httpd
+        test_h2o = args.h2o
+    test_ws = protocol == 'ws'
+    test_ftp = protocol in ['ftp', 'ftps']
+
     sockd = None
     socks_args = None
     if args.socks4 and args.socks5:
         raise ScoreCardError('unable to run --socks4 and --socks5 together')
-    elif args.socks4 or args.socks5:
+    if args.socks4 or args.socks5:
         sockd = Dante(env=env)
     if sockd:
         assert sockd.initial_start()
@@ -797,6 +872,9 @@ def run_score(args, protocol):
     httpd = None
     nghttpx = None
     caddy = None
+    h2o = None
+    wsserver = None
+    ftpserver = None
     try:
         cards = []
 
@@ -813,6 +891,7 @@ def run_score(args, protocol):
                                server_descr=f'Server at {args.remote}',
                                server_addr=remote_addr,
                                server_port=remote_port,
+                               domain=env.domain1,
                                verbose=args.verbose,
                                curl_verbose=args.curl_verbose,
                                download_parallel=args.download_parallel,
@@ -838,11 +917,34 @@ def run_score(args, protocol):
                 server_port = env.h3_port
             else:
                 server_descr = f'httpd/{env.httpd_version()}'
-                server_port = env.https_port
+                server_port = env.http_port if args.http_plain else env.https_port
             card = ScoreRunner(env=env,
                                protocol=protocol,
                                server_descr=server_descr,
                                server_port=server_port,
+                               domain=env.domain1,
+                               verbose=args.verbose, curl_verbose=args.curl_verbose,
+                               download_parallel=args.download_parallel,
+                               upload_parallel=args.upload_parallel,
+                               with_flame=args.flame,
+                               socks_args=socks_args,
+                               limit_rate=args.limit_rate,
+                               http_plain=args.http_plain)
+            card.setup_resources(server_docs, downloads)
+            cards.append(card)
+
+        if test_h2o:
+            h2o = H2oServer(env=env)
+            h2o.clear_logs()
+            assert h2o.initial_start()
+            server_descr = f'H2o/{env.h2o_version()}'
+            server_port = h2o.port
+            server_docs = h2o.docs_dir
+            card = ScoreRunner(env=env,
+                               protocol=protocol,
+                               server_descr=server_descr,
+                               server_port=server_port,
+                               domain=env.domain1,
                                verbose=args.verbose, curl_verbose=args.curl_verbose,
                                download_parallel=args.download_parallel,
                                upload_parallel=args.upload_parallel,
@@ -871,6 +973,7 @@ def run_score(args, protocol):
                                protocol=protocol,
                                server_descr=server_descr,
                                server_port=server_port,
+                               domain=env.domain1,
                                verbose=args.verbose, curl_verbose=args.curl_verbose,
                                download_parallel=args.download_parallel,
                                upload_parallel=args.upload_parallel,
@@ -879,6 +982,50 @@ def run_score(args, protocol):
                                limit_rate=args.limit_rate)
             card.setup_resources(server_docs, downloads)
             cards.append(card)
+
+        if test_ws:
+            wsname = 'ws_echo' if args.uploads else 'ws_dl'
+            wsserver = WsServer(env=env, name=wsname)
+            wsserver.startup()
+            server_descr = f'WsServer/{wsname}'
+            server_port = wsserver.port
+            card = ScoreRunner(env=env,
+                               protocol=protocol,
+                               server_descr=server_descr,
+                               server_port=server_port,
+                               domain=env.domain1,
+                               verbose=args.verbose,
+                               curl_verbose=args.curl_verbose,
+                               download_parallel=args.download_parallel,
+                               upload_parallel=args.upload_parallel,
+                               with_flame=args.flame,
+                               socks_args=socks_args,
+                               limit_rate=args.limit_rate)
+            cards.append(card)
+
+        if test_ftp:
+            ftpserver = VsFTPD(env=env, with_ssl=protocol == 'ftps', ssl_implicit=protocol == 'ftps')
+            ftpserver.clear_docs()
+            ftpserver.initial_start()
+            server_descr = f'{ftpserver.name}'
+            server_port = ftpserver.port
+            card = ScoreRunner(env=env,
+                               protocol=protocol,
+                               server_descr=server_descr,
+                               server_port=server_port,
+                               domain=env.ftp_domain,
+                               verbose=args.verbose,
+                               curl_verbose=args.curl_verbose,
+                               download_parallel=args.download_parallel,
+                               upload_parallel=args.upload_parallel,
+                               with_flame=args.flame,
+                               socks_args=socks_args,
+                               limit_rate=args.limit_rate)
+            card.setup_resources(ftpserver.docs_dir, downloads)
+            cards.append(card)
+
+        if not cards:
+            raise ScoreCardError(f"no cards selected for {protocol}")
 
         if args.start_only:
             print('started servers:')
@@ -914,10 +1061,16 @@ def run_score(args, protocol):
             caddy.stop()
         if nghttpx:
             nghttpx.stop(wait_dead=False)
+        if h2o:
+            h2o.stop()
         if httpd:
             httpd.stop()
         if sockd:
             sockd.stop()
+        if wsserver:
+            wsserver.shutdown()
+        if ftpserver:
+            ftpserver.stop()
     return rv
 
 
@@ -944,6 +1097,8 @@ def main():
                         default=1, help="how many sample runs to make")
     parser.add_argument("--httpd", action='store_true', default=False,
                         help="evaluate httpd server only")
+    parser.add_argument("--h2o", action='store_true', default=False,
+                        help="evaluate h2o server only")
     parser.add_argument("--caddy", action='store_true', default=False,
                         help="evaluate caddy server only")
     parser.add_argument("--curl-verbose", action='store_true',
@@ -957,9 +1112,11 @@ def main():
     parser.add_argument("--remote", action='store', type=str,
                         default=None, help="score against the remote server at <ip>:<port>")
     parser.add_argument("--flame", action='store_true',
-                        default = False, help="produce a flame graph on curl")
+                        default=False, help="produce a flame graph on curl")
     parser.add_argument("--limit-rate", action='store', type=str,
                         default=None, help="use curl's --limit-rate")
+    parser.add_argument("--http-plain", action='store_true',
+                        default=False, help="run http: test instead of https:")
 
     parser.add_argument("-H", "--handshakes", action='store_true',
                         default=False, help="evaluate handshakes only")

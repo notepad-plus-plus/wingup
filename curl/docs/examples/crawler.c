@@ -47,7 +47,7 @@ static int max_total = 20000;
 static int max_requests = 500;
 static size_t max_link_per_page = 5;
 static int follow_relative_links = 0;
-static const char *start_page = "https://www.reuters.com/";
+static const char start_page[] = "https://www.reuters.com/";
 
 static int pending_interrupt = 0;
 static void sighandler(int dummy)
@@ -62,7 +62,7 @@ struct memory {
   size_t size;
 };
 
-static size_t write_cb(void *contents, size_t sz, size_t nmemb, void *ctx)
+static size_t write_cb(char *contents, size_t sz, size_t nmemb, void *ctx)
 {
   size_t realsize = sz * nmemb;
   struct memory *mem = (struct memory *)ctx;
@@ -136,13 +136,20 @@ static size_t follow_links(CURLM *multi, struct memory *mem, const char *url)
     return 0;
   xpath = (xmlChar *)"//a/@href";
   context = xmlXPathNewContext(doc);
+  if(!context) {
+    xmlFreeDoc(doc);
+    return 0;
+  }
   object = xmlXPathEvalExpression(xpath, context);
   xmlXPathFreeContext(context);
-  if(!object)
+  if(!object) {
+    xmlFreeDoc(doc);
     return 0;
+  }
   nodeset = object->nodesetval;
   if(xmlXPathNodeSetIsEmpty(nodeset)) {
     xmlXPathFreeObject(object);
+    xmlFreeDoc(doc);
     return 0;
   }
   count = 0;
@@ -158,22 +165,28 @@ static size_t follow_links(CURLM *multi, struct memory *mem, const char *url)
       xmlFree(orig);
     }
     link = (char *)href;
-    if(!link || strlen(link) < 20)
+    if(!link || strlen(link) < 20) {
+      xmlFree(link);
       continue;
+    }
     if(!strncmp(link, "http://", 7) || !strncmp(link, "https://", 8)) {
-      curl_multi_add_handle(multi, make_handle(link));
-      if(count++ == max_link_per_page)
+      if(count >= max_link_per_page) {
+        xmlFree(link);
         break;
+      }
+      curl_multi_add_handle(multi, make_handle(link));
+      count++;
     }
     xmlFree(link);
   }
   xmlXPathFreeObject(object);
+  xmlFreeDoc(doc);
   return count;
 }
 
 static int is_html(const char *ctype)
 {
-  return ctype != NULL && strlen(ctype) > 10 && strstr(ctype, "text/html");
+  return ctype && strlen(ctype) > 10 && strstr(ctype, "text/html");
 }
 
 int main(void)

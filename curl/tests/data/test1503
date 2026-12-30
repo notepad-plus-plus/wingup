@@ -6,6 +6,7 @@ HTTP
 HTTP GET
 multi
 CURLOPT_RESOLVE
+libtest
 </keywords>
 </info>
 
@@ -26,7 +27,6 @@ Funny-head: yesyes
 </data>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
@@ -42,7 +42,6 @@ http://google.com:%HTTPPORT/%TESTNUMBER %HTTPPORT %HOSTIP
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="headers">
 GET /%TESTNUMBER HTTP/1.1

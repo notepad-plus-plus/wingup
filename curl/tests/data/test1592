@@ -8,14 +8,11 @@ resolve
 speedcheck
 flaky
 timing-dependent
+libtest
 </keywords>
 </info>
 
-# Client-side
 <client>
-<tool>
-lib%TESTNUMBER
-</tool>
 <name>
 HTTP request, remove handle while resolving, do not block
 </name>
@@ -25,7 +22,6 @@ http://a-site-never-accessed.example.org/%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <errorcode>
 0

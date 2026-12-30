@@ -5,10 +5,10 @@
 IMAP
 Clear Text
 FETCH
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data crlf="yes">
 From: me@somewhere
@@ -25,7 +25,6 @@ body
 </servercmd>
 </reply>
 
-# Client-side
 <client>
 <features>
 Mime
@@ -34,12 +33,8 @@ Mime
 imap
 </server>
 <name>
-IMAP cleanup before a connection was created
+IMAP cleanup with non-existing hostname
 </name>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 # this MUST use a hostname that does not resolve
 <command>
@@ -47,7 +42,6 @@ imap://non-existing-host.haxx.se:%IMAPPORT/%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 </verify>
 </testcase>

@@ -3,10 +3,10 @@
 <info>
 <keywords>
 multi
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data>
 HTTP/1.1 302 OK
@@ -29,15 +29,10 @@ redirected
 </datacheck>
 </reply>
 
-# Client-side
 <client>
 <server>
 http
 </server>
-# tool is what to use instead of 'curl'
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
 re-run redirected transfer without setting URL again

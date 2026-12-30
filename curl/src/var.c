@@ -62,15 +62,15 @@ static const struct tool_var *varcontent(const char *name, size_t nlen)
   (!strncmp(ptr, name, len) && ENDOFFUNC((ptr)[len]))
 
 #define FUNC_TRIM      "trim"
-#define FUNC_TRIM_LEN  (sizeof(FUNC_TRIM) - 1)
+#define FUNC_TRIM_LEN  CURL_CSTRLEN(FUNC_TRIM)
 #define FUNC_JSON      "json"
-#define FUNC_JSON_LEN  (sizeof(FUNC_JSON) - 1)
+#define FUNC_JSON_LEN  CURL_CSTRLEN(FUNC_JSON)
 #define FUNC_URL       "url"
-#define FUNC_URL_LEN   (sizeof(FUNC_URL) - 1)
+#define FUNC_URL_LEN   CURL_CSTRLEN(FUNC_URL)
 #define FUNC_B64       "b64"
-#define FUNC_B64_LEN   (sizeof(FUNC_B64) - 1)
+#define FUNC_B64_LEN   CURL_CSTRLEN(FUNC_B64)
 #define FUNC_64DEC     "64dec" /* base64 decode */
-#define FUNC_64DEC_LEN (sizeof(FUNC_64DEC) - 1)
+#define FUNC_64DEC_LEN CURL_CSTRLEN(FUNC_64DEC)
 
 static ParameterError varfunc(char *c, /* content */
                               size_t clen, /* content length */
@@ -78,7 +78,7 @@ static ParameterError varfunc(char *c, /* content */
                               size_t flen, /* function string length */
                               struct dynbuf *out)
 {
-  bool alloc = FALSE;
+  char *allocptr = NULL;
   ParameterError err = PARAM_OK;
   const char *finput = f;
 
@@ -113,18 +113,22 @@ static ParameterError varfunc(char *c, /* content */
     else if(FUNCMATCH(f, FUNC_JSON, FUNC_JSON_LEN)) {
       f += FUNC_JSON_LEN;
       curlx_dyn_reset(out);
-      if(clen) {
-        if(jsonquoted(c, clen, out, FALSE)) {
-          err = PARAM_NO_MEM;
-          break;
-        }
+      if(clen && jsonquoted(c, clen, out, FALSE)) {
+        err = PARAM_NO_MEM;
+        break;
       }
     }
     else if(FUNCMATCH(f, FUNC_URL, FUNC_URL_LEN)) {
       f += FUNC_URL_LEN;
       curlx_dyn_reset(out);
       if(clen) {
-        char *enc = curl_easy_escape(NULL, c, (int)clen);
+        char *enc;
+        if(clen > INT_MAX) { /* curl_easy_escape() takes an int length */
+          errorf("too much data to URL encode");
+          err = PARAM_EXPAND_ERROR;
+          break;
+        }
+        enc = curl_easy_escape(NULL, c, (int)clen);
         if(!enc) {
           err = PARAM_NO_MEM;
           break;
@@ -153,7 +157,7 @@ static ParameterError varfunc(char *c, /* content */
         /* put it in the output */
         if(curlx_dyn_addn(out, enc, elen))
           err = PARAM_NO_MEM;
-        curl_free(enc);
+        curlx_free(enc);
         if(err)
           break;
       }
@@ -173,7 +177,7 @@ static ParameterError varfunc(char *c, /* content */
         else {
           if(curlx_dyn_addn(out, enc, elen))
             err = PARAM_NO_MEM;
-          curl_free(enc);
+          curlx_free(enc);
         }
         if(err)
           break;
@@ -185,19 +189,18 @@ static ParameterError varfunc(char *c, /* content */
       err = PARAM_EXPAND_ERROR;
       break;
     }
-    if(alloc)
-      curlx_free(c);
+    if(allocptr)
+      curlx_free(allocptr);
 
     clen = curlx_dyn_len(out);
-    c = curlx_memdup0(curlx_dyn_ptr(out), clen);
+    allocptr = c = curlx_memdup0(curlx_dyn_ptr(out), clen);
     if(!c) {
       err = PARAM_NO_MEM;
       break;
     }
-    alloc = TRUE;
   }
-  if(alloc)
-    curlx_free(c);
+  if(allocptr)
+    curlx_free(allocptr);
   if(err)
     curlx_dyn_free(out);
   return err;
@@ -213,6 +216,8 @@ ParameterError varexpand(const char *line, struct dynbuf *out, bool *replaced)
   curlx_dyn_init(out, MAX_EXPAND_CONTENT);
   do {
     envp = strstr(line, "{{");
+    if(!envp)
+      break;
     if((envp > line) && envp[-1] == '\\') {
       /* preceding backslash, we want this verbatim */
 
@@ -225,9 +230,10 @@ ParameterError varexpand(const char *line, struct dynbuf *out, bool *replaced)
       result = curlx_dyn_addn(out, "{{", 2);
       if(result)
         return PARAM_NO_MEM;
+      added = TRUE;
       line = &envp[2];
     }
-    else if(envp) {
+    else {
       char name[MAX_VAR_LEN];
       size_t nlen;
       size_t i;
@@ -301,11 +307,12 @@ ParameterError varexpand(const char *line, struct dynbuf *out, bool *replaced)
           }
 
           if(value && vlen > 0) {
-            /* A variable might contain null bytes. Such bytes cannot be shown
+            /* A variable might contain NUL bytes. Such bytes cannot be shown
                using normal means, this is an error. */
             const char *nb = memchr(value, '\0', vlen);
             if(nb) {
-              errorf("variable contains null byte");
+              errorf("variable contains NUL byte");
+              curlx_dyn_free(&buf);
               return PARAM_EXPAND_ERROR;
             }
           }
@@ -315,13 +322,12 @@ ParameterError varexpand(const char *line, struct dynbuf *out, bool *replaced)
           if(result)
             return PARAM_NO_MEM;
 
-          added = true;
+          added = TRUE;
         }
       }
       line = &clp[2];
     }
-
-  } while(envp);
+  } while(1);
   if(added && *line) {
     /* add the "suffix" as well */
     result = curlx_dyn_add(out, line);
@@ -354,7 +360,7 @@ static ParameterError addvariable(const char *name,
   p = curlx_calloc(1, sizeof(struct tool_var) + nlen);
   if(p) {
     memcpy(p->name, name, nlen);
-    /* the null termination byte is already present from above */
+    /* the null-terminator is already present from above */
 
     p->content = contalloc ? content : curlx_memdup0(content, clen);
     if(p->content) {
@@ -393,29 +399,19 @@ ParameterError setvariable(const char *input)
     line++;
   nlen = line - name;
   if(!nlen || (nlen >= MAX_VAR_LEN)) {
-    warnf("Bad variable name length (%zd), skipping", nlen);
+    warnf("Bad variable name length (%zu), skipping", nlen);
     return PARAM_OK;
   }
   if(import) {
     /* this does not use curl_getenv() because we want "" support for blank
        content */
     if(*line) {
-      /* if there is a default action, we need to copy the name */
+      /* A range or default value follows the name. */
       memcpy(buf, name, nlen);
       buf[nlen] = 0;
       name = buf;
     }
     ge = getenv(name);
-    if(!*line && !ge) {
-      /* no assign, no variable, fail */
-      errorf("Variable '%s' import fail, not set", name);
-      return PARAM_EXPAND_ERROR;
-    }
-    else if(ge) {
-      /* there is a value to use */
-      content = ge;
-      clen = strlen(ge);
-    }
   }
   if(*line == '[' && ISDIGIT(line[1])) {
     /* is there a byte range specified? [num-num] */
@@ -423,17 +419,18 @@ ParameterError setvariable(const char *input)
     if(curlx_str_number(&line, &startoffset, CURL_OFF_T_MAX) ||
        curlx_str_single(&line, '-'))
       return PARAM_VAR_SYNTAX;
-    if(curlx_str_single(&line, ']')) {
-      if(curlx_str_number(&line, &endoffset, CURL_OFF_T_MAX) ||
-         curlx_str_single(&line, ']'))
-        return PARAM_VAR_SYNTAX;
-    }
+    if(curlx_str_single(&line, ']') &&
+       (curlx_str_number(&line, &endoffset, CURL_OFF_T_MAX) ||
+        curlx_str_single(&line, ']')))
+      return PARAM_VAR_SYNTAX;
     if(startoffset > endoffset)
       return PARAM_VAR_SYNTAX;
   }
-  if(content)
-    ;
-  else if(*line == '@') {
+  if(import && !ge && !*line) {
+    errorf("Variable '%s' import fail, not set", name);
+    return PARAM_EXPAND_ERROR;
+  }
+  if(!ge && (*line == '@')) {
     /* read from file or stdin */
     FILE *file;
     bool use_stdin;
@@ -462,11 +459,9 @@ ParameterError setvariable(const char *input)
     if(err)
       return err;
   }
-  else if(*line == '=') {
-    line++;
-    clen = strlen(line);
-    /* this is the exact content */
-    content = (char *)CURL_UNCONST(line);
+  else if(ge || (*line == '=')) {
+    content = ge ? ge : (char *)CURL_UNCONST(line + 1);
+    clen = strlen(content);
     if(startoffset || (endoffset != CURL_OFF_T_MAX)) {
       if(startoffset >= (curl_off_t)clen)
         clen = 0;

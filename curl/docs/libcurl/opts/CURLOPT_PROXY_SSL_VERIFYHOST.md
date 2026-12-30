@@ -41,9 +41,10 @@ When CURLOPT_PROXY_SSL_VERIFYHOST(3) is 2, the proxy certificate must
 indicate that the server is the proxy to which you meant to connect to, or the
 connection fails.
 
-curl considers the proxy the intended one when the Common Name field or a
-Subject Alternate Name field in the certificate matches the hostname in the
-proxy string which you told curl to use.
+curl considers the proxy the intended one when a name in the Subject Alternate
+Name field in the certificate matches the hostname in the proxy string which
+you told curl to use. Some TLS backends also support the legacy Common Name
+field.
 
 If *verify* value is set to 1:
 
@@ -74,12 +75,14 @@ int main(void)
 {
   CURL *curl = curl_easy_init();
   if(curl) {
+    CURLcode result;
     curl_easy_setopt(curl, CURLOPT_URL, "https://example.com");
 
     /* Set the default value: strict name check please */
     curl_easy_setopt(curl, CURLOPT_PROXY_SSL_VERIFYHOST, 2L);
 
-    curl_easy_perform(curl);
+    result = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
   }
 }
 ~~~

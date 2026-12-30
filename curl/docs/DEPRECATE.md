@@ -12,48 +12,15 @@ email the
 as soon as possible and explain to us why this is a problem for you and
 how your use case cannot be satisfied properly using a workaround.
 
-## c-ares 1.16.0
+## HTTP/2 Server Push
 
-In March 2026, we drop support for all c-ares versions before 1.16.0.
+This protocol feature has been deprecated in specifications, by major browsers,
+and in server implementations. It was never supported by the curl command line
+tool, only by libcurl.
 
-## RTMP
+We estimate that barely any libcurl users still use this feature.
 
-RTMP in curl is powered by the 3rd party library librtmp.
-
-- RTMP is barely used by curl users (2.2% in the 2025 survey)
-- librtmp has no test cases, makes no proper releases and has not had a single
-  commit within the last year
-- librtmp parses the URL itself and requires non-compliant URLs for this
-- we have no RTMP tests
-
-Support for RTMP in libcurl gets removed in April 2026.
-
-## CMake 3.17 and earlier
-
-We remove support for CMake <3.18 in April 2026.
-
-CMake 3.18 was released on 2020-07-15.
-
-## TLS-SRP Authentication
-
-Transport Layer Security Secure Remote Password is a TLS feature that does not
-work with TLS 1.3 or QUIC and is virtually unused by curl users and in
-general.
-
-TLS-SRP support gets removed in August 2026.
-
-## SMB goes opt-in
-
-The SMB protocol has weak security and is rarely used these days. After curl
-8.19.0 SMB support becomes opt-in.
-
-## NTLM goes opt-in
-
-The NTLM authentication method has weak security and is rarely used these
-days. It has been deprecated by Microsoft and does not work over HTTP/2 or
-HTTP/3.
-
-After curl 8.19.0 NTLM support becomes opt-in.
+HTTP/2 Server Push gets removed in March 2027.
 
 ## Past removals
 
@@ -78,3 +45,13 @@ After curl 8.19.0 NTLM support becomes opt-in.
 - OpenSSL 1.1.1 and older (removed in 8.18.0)
 - Support for Windows XP (removed in 8.19.0)
 - OpenSSL-QUIC (removed in 8.19.0)
+- CMake 3.17 and older (removed in 8.20.0)
+- RTMP (removed in 8.20.0)
+- SMB (became opt-in in 8.20.0)
+- NTLM (became opt-in in 8.20.0)
+- c-ares < 1.16.0 (removed in 8.20.0)
+- TLS-SRP (removed in 8.22.0)
+- SMB support (removed in 8.23.0)
+- NTLM (removed in 8.24.0)
+- Local crypto implementations (removed in 8.24.0)
+- Common Name support in TLS certificates for OpenSSL (8.24.0)

@@ -25,26 +25,24 @@
 
 #ifdef _WIN32
 
-#include "system_win32.h"
-
-LARGE_INTEGER Curl_freq;
+static LARGE_INTEGER s_time_freq;
 
 /* For tool or tests, we must initialize before calling curlx_now().
    Providing this function here is wrong. */
 void curlx_now_init(void)
 {
-  QueryPerformanceFrequency(&Curl_freq);
+  QueryPerformanceFrequency(&s_time_freq);
 }
 
 /* In case of bug fix this function has a counterpart in tool_util.c */
 void curlx_pnow(struct curltime *pnow)
 {
   LARGE_INTEGER count;
-  DEBUGASSERT(Curl_freq.QuadPart);
+  DEBUGASSERT(s_time_freq.QuadPart);
   QueryPerformanceCounter(&count);
-  pnow->tv_sec = (time_t)(count.QuadPart / Curl_freq.QuadPart);
-  pnow->tv_usec = (int)((count.QuadPart % Curl_freq.QuadPart) * 1000000 /
-                        Curl_freq.QuadPart);
+  pnow->tv_sec = (time_t)(count.QuadPart / s_time_freq.QuadPart);
+  pnow->tv_usec = (int)((count.QuadPart % s_time_freq.QuadPart) * 1000000 /
+                        s_time_freq.QuadPart);
 }
 
 #elif defined(HAVE_CLOCK_GETTIME_MONOTONIC) || \
@@ -166,10 +164,13 @@ void curlx_pnow(struct curltime *pnow)
    */
   pnow->tv_sec = time(NULL);
   pnow->tv_usec = 0;
+  if(!pnow->tv_sec) /* avoid a `now` fully zero */
+    pnow->tv_usec = 1;
 }
 
 #endif
 
+/* @unittest 2600 */
 struct curltime curlx_now(void)
 {
   struct curltime now;
@@ -181,7 +182,6 @@ struct curltime curlx_now(void)
  * Returns: time difference in number of milliseconds. For too large diffs it
  * returns max value.
  *
- * @unittest: 1323
  */
 timediff_t curlx_ptimediff_ms(const struct curltime *newer,
                               const struct curltime *older)
@@ -194,6 +194,7 @@ timediff_t curlx_ptimediff_ms(const struct curltime *newer,
   return (diff * 1000) + ((newer->tv_usec - older->tv_usec) / 1000);
 }
 
+/* @unittest 1323 */
 timediff_t curlx_timediff_ms(struct curltime newer, struct curltime older)
 {
   return curlx_ptimediff_ms(&newer, &older);
@@ -214,9 +215,15 @@ timediff_t curlx_timediff_ceil_ms(struct curltime newer,
   return (diff * 1000) + ((newer.tv_usec - older.tv_usec + 999) / 1000);
 }
 
+timediff_t curlx_us_to_ceil_ms(timediff_t us)
+{
+  return (us / 1000) + ((us > 0) && (us % 1000));
+}
+
 /*
  * Returns: time difference in number of microseconds. For too large diffs it
  * returns max value.
+ * @unittest 1309
  */
 timediff_t curlx_ptimediff_us(const struct curltime *newer,
                               const struct curltime *older)

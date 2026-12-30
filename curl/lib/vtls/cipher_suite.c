@@ -48,7 +48,7 @@
 
 /* Text for cipher suite parts (max 64 entries),
    keep indexes below in sync with this! */
-static const char *cs_txt =
+static const char cs_txt[] =
   "\0"
   "TLS" "\0"
   "WITH" "\0"
@@ -632,6 +632,7 @@ static int cs_zip_to_str(const uint8_t zip[6], char *buf, size_t buf_size)
   return 0;
 }
 
+/* @unittest 3205 */
 uint16_t Curl_cipher_suite_lookup_id(const char *cs_str, size_t cs_len)
 {
   size_t i;
@@ -639,7 +640,7 @@ uint16_t Curl_cipher_suite_lookup_id(const char *cs_str, size_t cs_len)
 
   if(cs_len > 0 && cs_str_to_zip(cs_str, cs_len, zip) == 0) {
     for(i = 0; i < CS_LIST_LEN; i++) {
-      if(memcmp(cs_list[i].zip, zip, sizeof(zip)) == 0)
+      if(!memcmp(cs_list[i].zip, zip, sizeof(zip)))
         return cs_list[i].id;
     }
   }
@@ -660,6 +661,7 @@ static bool cs_is_separator(char c)
   return FALSE;
 }
 
+/* @unittest 3205 */
 uint16_t Curl_cipher_suite_walk_str(const char **str, const char **end)
 {
   /* move string pointer to first non-separator or end of string */
@@ -673,6 +675,7 @@ uint16_t Curl_cipher_suite_walk_str(const char **str, const char **end)
   return Curl_cipher_suite_lookup_id(*str, *end - *str);
 }
 
+/* @unittest 3205 */
 int Curl_cipher_suite_get_str(uint16_t id, char *buf, size_t buf_size,
                               bool prefer_rfc)
 {

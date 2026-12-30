@@ -2,12 +2,11 @@
 <testcase>
 <info>
 <keywords>
-unittest
+tunittest
 tool-progress
 </keywords>
 </info>
 
-# Client-side
 <client>
 <features>
 unittest
@@ -15,14 +14,11 @@ unittest
 <name>
 tool time and size progress output
 </name>
-<tool>
-tool%TESTNUMBER
-</tool>
 </client>
 
 <verify>
 <stdout>
-time2str
+timebuf
                    0 - %SP%SP%SP%SP%SP%SP%SP%SP
                    1 - 00:00:01
                    3 - 00:00:03

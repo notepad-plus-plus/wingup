@@ -4,20 +4,17 @@
 <info>
 <keywords>
 SMTP
+libtest
 </keywords>
 </info>
 
-# Client-side
 <client>
 <server>
 smtp
 </server>
-<tool>
-lib%TESTNUMBER
-</tool>
 
 <name>
-SMTP with CRLF-dot-CRLF in data
+SMTP dot-stuffing and overflowing upload size
 </name>
 <stdin crlf="yes">
 From: different
@@ -36,9 +33,12 @@ smtp://%HOSTIP:%SMTPPORT/%TESTNUMBER
 </command>
 </client>
 
-# Verify data after the test has been "shot"
 <verify>
 <protocol crlf="yes">
+EHLO %TESTNUMBER
+MAIL FROM:%LTsender@example.com%GT
+RCPT TO:%LTrecipient@example.com%GT
+DATA
 EHLO %TESTNUMBER
 MAIL FROM:%LTsender@example.com%GT
 RCPT TO:%LTrecipient@example.com%GT

@@ -7,10 +7,10 @@ HTTP GET
 HTTP replaced headers
 CURLOPT_TIMECONDITION
 If-Modified-Since
+libtest
 </keywords>
 </info>
 
-# Server-side
 <reply>
 <data nocheck="yes">
 HTTP/1.1 503 Error
@@ -19,7 +19,6 @@ Server: test-server/swsclose
 
 </data>
 </reply>
-# Client-side
 <client>
 <server>
 http
