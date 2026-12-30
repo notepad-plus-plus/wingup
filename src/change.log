@@ -1,4 +1,3 @@
-WinGup (for Notepad++) v5.4.3 new featurs:
+WinGup (for Notepad++) v5.4.4 new enhancement:
 
-1. Fix a TOCTOU issue.
-2. Add "-moveFolder" command line option for plugin deactivation in Notepad++.
+1. Update cURL to v8.24.0.
